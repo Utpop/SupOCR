@@ -95,3 +95,28 @@ express (1 ms), and sorts by start. The same document now produces:
 rules a player relies on: consecutive numbering, no zero-length cue, no overlap, no blank
 text, no literal backslash-n. It reports 0 problems on both the awkward document and the
 1199-cue full film.
+
+## A wrong argument answered with a default
+
+A model calling these tools can easily send `"1"` where `1` is expected. `ArgString` and
+`ArgInt` used to swallow a type mismatch and return null, which every caller read as "not
+supplied" and replaced with a default. Measured with `tools/probe_args.py`:
+
+| Call | Before | After |
+|---|---|---|
+| `pageMode: 40` | accepted, ran in agent mode | `argument 'pageMode' must be a string, got a number` |
+| `taskId: 12345` | accepted, derived an id from the path | `argument 'taskId' must be a string, got a number` |
+| `pageNumber: "1"` | `page not found: 0` | `argument 'pageNumber' must be an integer, got a string` |
+| `pageNumber: true` | `page not found: 0` | `argument 'pageNumber' must be an integer, got a boolean` |
+| `pageNumber: 1.0` | worked | still works: a whole-number double is an integer |
+
+The first two are the dangerous ones: they *succeeded*, so nothing told the caller its request
+had been reinterpreted. The page-number cases at least failed, but with a message about a page
+that was never asked for.
+
+An empty preview is now explained instead of returning `{"srt":""}`, which read as a broken
+tool rather than "nothing has been recognised yet":
+
+```json
+{"srt":"","cues":0,"recognised":0,"missingText":573,"note":"no row has text yet; nothing was recognised for this task"}
+```

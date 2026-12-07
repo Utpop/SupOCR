@@ -24,6 +24,9 @@
     <ProjectReference Include="..\..\src\SupOCR.Subtitles\SupOCR.Subtitles.csproj" />
     <ProjectReference Include="..\..\src\SupOCR.Application\SupOCR.Application.csproj" />
     <ProjectReference Include="..\..\src\SupOCR.Ocr\SupOCR.Ocr.csproj" />
+    <!-- The MCP server holds the argument contract an agent talks to; testing it in process
+         is the only way to pin how a wrong type is answered. -->
+    <ProjectReference Include="..\..\src\SupOCR.Mcp\SupOCR.Mcp.csproj" />
   </ItemGroup>
 
 </Project>

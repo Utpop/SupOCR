@@ -696,7 +696,20 @@ public sealed class SupServer
 
         if (preview)
         {
-            return Text(new JsonObject { ["srt"] = _service.PreviewSrt(taskId) });
+            var srt = _service.PreviewSrt(taskId);
+            var task = _service.GetTask(taskId);
+            var summary = ReviewSummariser.Summarise(_service.BuildReviewItems(task));
+
+            return Text(new JsonObject
+            {
+                ["srt"] = srt,
+                ["cues"] = srt.Length == 0 ? 0 : srt.Split("\n\n", StringSplitOptions.RemoveEmptyEntries).Length,
+                ["recognised"] = task.Ocr.Count,
+                ["missingText"] = summary.MissingText,
+                ["note"] = srt.Length == 0 && summary.MissingText > 0
+                    ? "no row has text yet; nothing was recognised for this task"
+                    : null,
+            });
         }
 
         bool allowUnconfirmed = args["allowUnconfirmed"]?.GetValue<bool>() ?? true;
@@ -731,17 +744,52 @@ public sealed class SupServer
     private static string RequireString(JsonObject args, string key)
         => args[key]?.GetValue<string>() ?? throw new InvalidOperationException($"missing argument: {key}");
 
+    /// <summary>
+    /// Reads an optional string argument, refusing a value of another type.
+    ///
+    /// Returning null for a number looked like "not supplied" and the caller fell back to a
+    /// default, so a wrong type silently changed behaviour instead of being reported.
+    /// </summary>
     private static string? ArgString(JsonObject args, string key)
     {
         var node = args[key];
         if (node is null) return null;
-        try { return node.GetValue<string>(); } catch { return null; }
+
+        if (node is JsonValue value && value.TryGetValue<string>(out var text)) return text;
+
+        throw new InvalidOperationException(
+            $"argument '{key}' must be a string, got {Describe(node)}");
     }
 
+    /// <summary>Reads an optional integer argument, refusing a value of another type.</summary>
     private static int ArgInt(JsonObject args, string key, int fallback)
     {
         var node = args[key];
         if (node is null) return fallback;
-        try { return node.GetValue<int>(); } catch { return fallback; }
+
+        if (node is JsonValue value && value.TryGetValue<int>(out var number)) return number;
+
+        // A JSON number arrives as double when it has a fractional part or was parsed loosely.
+        if (node is JsonValue loose && loose.TryGetValue<double>(out var real) &&
+            Math.Abs(real - Math.Round(real)) < double.Epsilon &&
+            real is >= int.MinValue and <= int.MaxValue)
+        {
+            return (int)real;
+        }
+
+        throw new InvalidOperationException(
+            $"argument '{key}' must be an integer, got {Describe(node)}");
     }
+
+    private static string Describe(JsonNode node) => node.GetValueKind() switch
+    {
+        System.Text.Json.JsonValueKind.String => "a string",
+        System.Text.Json.JsonValueKind.Number => "a number",
+        System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False => "a boolean",
+        System.Text.Json.JsonValueKind.Array => "an array",
+        System.Text.Json.JsonValueKind.Object => "an object",
+        _ => node.ToJsonString(),
+    };
+
+
 }

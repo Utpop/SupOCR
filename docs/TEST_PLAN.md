@@ -41,8 +41,9 @@ test host entirely.
 | Concurrent writes | two stores updating one task keep every write, no temp files are left behind, a throwing update still releases the lock |
 | Data safety | re-import is refused and names what would be lost, explicit overwrite still works, export will not replace a non-empty file, an empty one is fine, a blank reply is rejected and leaves the page pending |
 | Export timing | an overlapping cue is trimmed to the next start, a zero-length cue gets 1 ms, cues are written in start order, the trimmed file passes strict validation |
+| MCP arguments | a string for an integer and a number for a string are both refused, a whole-number double is accepted, a missing argument is named, an unknown tool is rejected |
 
-160 tests, all green.
+166 tests, all green.
 
 ## Not covered yet
 
