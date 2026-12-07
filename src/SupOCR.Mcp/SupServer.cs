@@ -110,11 +110,13 @@ public sealed class SupServer
                        ("limit", "integer", "Page size, default 50", false))),
 
             Tool("supocr_submit_proofreading",
-                "Store an AI proofreading proposal for one event. " +
-                "A proposal never overwrites OCR text or a human decision.",
+                "Store an AI proofreading proposal for one row of one event. " +
+                "A proposal never overwrites OCR text or a human decision. " +
+                "regionIndex selects which block of an event that holds two.",
                 Schema(("taskId", "string", "Task id", true),
                        ("eventId", "string", "Event id", true),
                        ("proposedText", "string", "Corrected text; identical text means no change", true),
+                       ("regionIndex", "integer", "Which block of the event, default 0", false),
                        ("changeReason", "string", "Why the text changed", false),
                        ("evidenceType", "string", "VisualReview or TextOnlyReview", false),
                        ("engineName", "string", "Engine label", false),
@@ -492,6 +494,7 @@ public sealed class SupServer
         _service.StoreSuggestion(taskId, new SuggestionRecord
         {
             EventId = eventId,
+            RegionIndex = ArgInt(args, "regionIndex", 0),
             ProposedText = proposed,
             ChangeReason = ArgString(args, "changeReason"),
             EvidenceType = ArgString(args, "evidenceType") ?? "VisualReview",

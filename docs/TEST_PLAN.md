@@ -35,8 +35,11 @@ test host entirely.
 | Presets | name resolves to the right slot count, unknown names resolve to nothing, every preset fits its canvas |
 | Input diagnosis | an empty file says it is empty, a non-SUP says so, a truncated stream says where it ended, segments without a complete display set are named |
 | Concurrency | the window actually overlaps requests, `Concurrency = 1` stays serial, every page submitted exactly once |
+| Multi-region events | both blocks survive submission, one review row each, one joined cue on export, preview matches export, decisions are per block, coverage counts slots |
+| Alias fill | a duplicate inherits the matching block, not the first one; a three-part legacy target still resolves |
+| Proofreading regions | both blocks are sent and stored separately, OCR text is never rewritten |
 
-136 tests, all green.
+146 tests, all green.
 
 ## Not covered yet
 

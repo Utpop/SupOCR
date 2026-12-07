@@ -31,7 +31,7 @@ public class ProofreadRunnerTests
                 throw new InvalidOperationException("endpoint refused the request (400)");
 
             return Task.FromResult<IReadOnlyList<ProofreadSuggestion>>(
-                items.Select(i => new ProofreadSuggestion(i.EventId, i.Text + "（校）", "stub")).ToList());
+                items.Select(i => new ProofreadSuggestion(i.EventId, i.RegionIndex, i.Text + "（校）", "stub")).ToList());
         }
     }
 

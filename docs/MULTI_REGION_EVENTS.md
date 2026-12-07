@@ -16,6 +16,8 @@ Most of them did not, and the failure was silent.
 | review decisions | keyed by event id | confirming the bottom line confirmed the top one |
 | export | one row per review row | two cues at the same timestamp, in the preview as well |
 | page coverage | counted events | a two-block event looked fully read when only one block had text |
+| proofreading | indexed `Ocr` by event id | threw on the second block; only one block was ever sent |
+| alias fill | copied from region 0 | a duplicate of the bottom block inherited the top block's text |
 
 Measured on 怒火救援: 2917 regions across 2692 events, so roughly 225 events carry two blocks
 and every one of them lost a line.

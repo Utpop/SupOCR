@@ -7,9 +7,9 @@ public class ProofreadPromptTests
 {
     private static readonly ProofreadItem[] Asked =
     {
-        new("e1", "他说道", null),
-        new("e2", "第一行\n第二行", "某某"),
-        new("e3", "没有问题", null),
+        new("e1", 0, "他说道", null),
+        new("e2", 0, "第一行\n第二行", "某某"),
+        new("e3", 0, "没有问题", null),
     };
 
     [Fact]

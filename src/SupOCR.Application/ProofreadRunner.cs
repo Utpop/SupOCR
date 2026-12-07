@@ -52,17 +52,18 @@ public sealed class ProofreadRunner
 
         var task = _service.GetTask(taskId);
 
-        var candidates = task.Events
-            .Where(e => task.Ocr.TryGetValue(e.EventId, out var ocr) && !string.IsNullOrWhiteSpace(ocr.Text))
-            .Where(e => !options.OnlyUndecided || !task.Manual.ContainsKey(e.EventId))
-            .Where(e => !options.SkipAlreadyProposed || !task.Suggestions.ContainsKey(e.EventId))
-            .OrderBy(e => e.SourceOrder)
+        // One candidate per stored row, not per event. Indexing by event id threw on a
+        // two-block event (its second row is keyed "id^1") and, before that, silently picked
+        // whichever block happened to be stored under the plain id.
+        var candidates = task.Ocr
+            .Where(kv => !string.IsNullOrWhiteSpace(kv.Value.Text))
+            .Select(kv => kv.Value)
+            .Where(ocr => !options.OnlyUndecided || !task.Manual.ContainsKey(OcrRecord.KeyOf(ocr)))
+            .Where(ocr => !options.SkipAlreadyProposed || !task.Suggestions.ContainsKey(OcrRecord.KeyOf(ocr)))
+            .OrderBy(ocr => task.Events.FirstOrDefault(e => e.EventId == ocr.EventId)?.SourceOrder ?? int.MaxValue)
+            .ThenBy(ocr => ocr.RegionIndex)
             .Take(Math.Max(0, options.MaxEvents))
-            .Select(e =>
-            {
-                var ocr = task.Ocr[e.EventId];
-                return new ProofreadItem(e.EventId, ocr.Text, ocr.Uncertain);
-            })
+            .Select(ocr => new ProofreadItem(ocr.EventId, ocr.RegionIndex, ocr.Text, ocr.Uncertain))
             .ToList();
 
         if (candidates.Count == 0)
@@ -108,6 +109,7 @@ public sealed class ProofreadRunner
                 _service.StoreSuggestion(taskId, new SuggestionRecord
                 {
                     EventId = suggestion.EventId,
+                    RegionIndex = suggestion.RegionIndex,
                     ProposedText = suggestion.ProposedText,
                     ChangeReason = suggestion.Reason ?? "proofreading",
                     EvidenceType = "TextOnlyReview",

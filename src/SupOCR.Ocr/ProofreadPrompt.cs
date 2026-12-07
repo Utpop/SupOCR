@@ -1,10 +1,17 @@
 namespace SupOCR.Ocr;
 
-/// <summary>One event handed to proofreading: what OCR read, plus how sure it was.</summary>
-public sealed record ProofreadItem(string EventId, string Text, string? Uncertain);
+/// <summary>
+/// One line handed to proofreading. A row is a region of an event, not the whole event: a
+/// two-block subtitle is proofread as two lines and joined back only at export.
+/// </summary>
+public sealed record ProofreadItem(string EventId, int RegionIndex, string Text, string? Uncertain)
+{
+    /// <summary>Row key, matching how the text is stored.</summary>
+    public string Key => RegionIndex <= 0 ? EventId : EventId + "^" + RegionIndex;
+}
 
-/// <summary>What a proofreader proposes for one event. Empty proposal means "no change".</summary>
-public sealed record ProofreadSuggestion(string EventId, string ProposedText, string? Reason);
+/// <summary>What a proofreader proposes for one row. An empty proposal means "no change".</summary>
+public sealed record ProofreadSuggestion(string EventId, int RegionIndex, string ProposedText, string? Reason);
 
 /// <summary>
 /// A text-only or vision-assisted proofreading engine.
@@ -61,7 +68,7 @@ public static class ProofreadPrompt
         foreach (var item in items)
         {
             var text = item.Text.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\\n");
-            sb.Append(item.EventId).Append('|').Append(text);
+            sb.Append(item.Key).Append('|').Append(text);
 
             if (!string.IsNullOrWhiteSpace(item.Uncertain))
                 sb.Append("   (uncertain characters: ").Append(item.Uncertain).Append(')');
@@ -85,7 +92,9 @@ public static class ProofreadPrompt
         var result = new List<ProofreadSuggestion>();
         if (string.IsNullOrWhiteSpace(raw)) return result;
 
-        var originals = asked.ToDictionary(i => i.EventId, i => i.Text, StringComparer.OrdinalIgnoreCase);
+        // Keyed by row key so a two-block event's two lines stay distinct; accepting the id
+        // alone would attach every correction to the block that happened to be parsed first.
+        var originals = asked.ToDictionary(i => i.Key, i => i, StringComparer.OrdinalIgnoreCase);
         var normalised = raw.Replace("\r\n", "\n").Replace("\r", "\n");
 
         foreach (var rawLine in normalised.Split('\n'))
@@ -99,20 +108,20 @@ public static class ProofreadPrompt
             var id = line[..bar].Trim().Trim('-', '*', ' ').TrimEnd(':', '.');
             var text = line[(bar + 1)..].Trim();
 
-            if (!originals.TryGetValue(id, out var original)) continue;
+            if (!originals.TryGetValue(id, out var item)) continue;
             if (text.Length == 0) continue;
 
             if (text == NoChangeToken || text == "=" || text.Equals("unchanged", StringComparison.OrdinalIgnoreCase))
             {
                 if (!ignoreUnchanged)
-                    result.Add(new ProofreadSuggestion(id, original, null));
+                    result.Add(new ProofreadSuggestion(item.EventId, item.RegionIndex, item.Text, null));
                 continue;
             }
 
             var proposed = text.Replace("\\n", "\n");
-            if (proposed == original) continue;
+            if (proposed == item.Text) continue;
 
-            result.Add(new ProofreadSuggestion(id, proposed, null));
+            result.Add(new ProofreadSuggestion(item.EventId, item.RegionIndex, proposed, null));
         }
 
         return result;
