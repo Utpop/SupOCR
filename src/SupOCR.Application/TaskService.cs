@@ -689,23 +689,46 @@ public sealed class TaskService
         if (!File.Exists(before.SourcePath))
             throw new FileNotFoundException($"source SUP is gone: {before.SourcePath}");
 
-        // CreateTask writes a fresh document, which briefly loses the OCR rows. A crash in
-        // that window would discard reviewed text, so the old document stays on disk as a
-        // backup until the restore has landed.
+        // CreateTask writes a fresh document, which briefly loses the OCR rows. A crash or a
+        // failed composition in that window would discard reviewed text, so the old document
+        // is snapshotted first and put back if anything throws.
+        //
+        // The backup name is unique per call: a fixed "task.json.before-rebuild" made two
+        // concurrent rebuilds overwrite each other's snapshot, and the one that failed then
+        // restored the other's document.
         var taskFile = Path.Combine(before.WorkDirectory, "task.json");
-        var backup = Path.Combine(before.WorkDirectory, "task.json.before-rebuild");
-        if (File.Exists(taskFile)) File.Copy(taskFile, backup, overwrite: true);
+        var backup = taskFile + "." + Guid.NewGuid().ToString("N")[..8] + ".before-rebuild";
+        bool hasBackup = File.Exists(taskFile);
+        if (hasBackup) File.Copy(taskFile, backup, overwrite: true);
 
-        // Compose into the same task directory: the old page images are rewritten, and any
-        // page file whose hash is unchanged keeps its bytes.
-        var created = CreateTask(before.SourcePath, taskId, new TaskBuildOptions
+        TaskCreationResult created;
+
+        try
         {
-            Layout = layout,
-            WriteRegionImages = before.Events.Any(e => e.CropPath is not null),
-            // Rebuild is the one caller allowed to replace a task: it snapshots the document
-            // first and restores every row afterwards, which is the whole point of the call.
-            AllowOverwrite = true,
-        });
+            // Compose into the same task directory: the old page images are rewritten, and any
+            // page file whose hash is unchanged keeps its bytes.
+            created = CreateTask(before.SourcePath, taskId, new TaskBuildOptions
+            {
+                Layout = layout,
+                WriteRegionImages = before.Events.Any(e => e.CropPath is not null),
+                // Rebuild is the one caller allowed to replace a task: it snapshots the
+                // document first and restores every row afterwards, which is the point.
+                AllowOverwrite = true,
+            });
+        }
+        catch
+        {
+            // Put the snapshot back. createTask may already have replaced the document, and a
+            // task left holding a fresh, empty one looks like "all work lost" to the user.
+            if (hasBackup)
+            {
+                try { File.Copy(backup, taskFile, overwrite: true); }
+                catch { /* the original failure is the one worth reporting */ }
+            }
+
+            TryDelete(backup);
+            throw;
+        }
 
         int kept = 0;
         _store.Update(taskId, doc =>
@@ -741,9 +764,14 @@ public sealed class TaskService
             return true;
         });
 
-        if (File.Exists(backup)) File.Delete(backup);
+        TryDelete(backup);
 
         return new RebuildResult(taskId, created.Pages, created.Regions, DescribeLayout(layout), kept);
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
     }
 
     private static string DescribeLayout(PageLayoutOptions layout)

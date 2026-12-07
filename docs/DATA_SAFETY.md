@@ -193,3 +193,32 @@ could not tell a good file from a broken one. The codes are now:
 The first attempt at this was wrong in an instructive way: `return 1` sat inside the analysis
 section of a top-level-statements program, so it only skipped the rest of that section and the
 final `return 0` still won. The exit code is now decided once, at the end.
+
+## A rebuild that dies halfway
+
+Rebuild is the riskiest operation here: it replaces the task document with a fresh one and
+then restores every OCR row, proposal and decision into it. Between those two steps the
+document on disk is empty of text. If anything throws in that window the user sees a task
+that has lost all its work.
+
+Three things were wrong and are now fixed:
+
+| Problem | Consequence | Fix |
+|---|---|---|
+| the snapshot had a fixed name | two concurrent rebuilds overwrote each other's backup, and the failing one restored the other's document | unique name per call |
+| a throw from composition left the fresh document in place | the task looked empty | the snapshot is copied back before the error propagates |
+| a failed attempt left its snapshot behind | one stray file per failure, forever | removed in both the success and the failure path |
+
+Measured with `tools/probe_rebuild_die.py`, which makes the page directory unwritable so
+composition throws:
+
+```
+before: ocr=40 pages=15
+rebuild: Cannot create '...\pages' because a file or directory with the same name already exists
+after:  ocr=40 pages=15
+text preserved: True
+leftover backups: []
+```
+
+A successful rebuild leaves no snapshot either, and the full-film rebuild still preserves
+both blocks of a two-block event, the human decision and its per-block confirmed state.
