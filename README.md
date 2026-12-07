@@ -135,3 +135,5 @@ Both channels take credentials at call time and are never configured in a file:
   labels, 0 misreads. It is not an automated regression yet.
 - The export still writes unreviewed text when asked to; `allowUnconfirmed=false` is the
   opt-in guarantee, not the default.
+- The desktop UI is verified by scripted UI Automation clicks (`docs/UI_VERIFICATION.md`),
+  not by hand; the Direct API dialogs need a live endpoint and are not covered there.

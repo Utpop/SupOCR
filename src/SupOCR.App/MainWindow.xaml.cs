@@ -171,7 +171,7 @@ public sealed partial class MainWindow : Window
 
         int applied = _service.AcceptSuggestions(_task.TaskId, withSuggestion.Select(i => i.EventId));
 
-        _allItems = _service.BuildReviewItems(_task).ToList();
+        ReloadTask();
         ApplyFilter();
         UpdateFooter();
         StatusText.Text = $"已接受 {applied} 条建议";
@@ -288,6 +288,20 @@ public sealed partial class MainWindow : Window
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || list.SelectedIndex < 0) return;
         LoadTask(tasks[list.SelectedIndex].TaskId);
+    }
+
+    /// <summary>
+    /// Re-reads the task document from disk and rebuilds the row set.
+    ///
+    /// Every mutation goes through TaskService, which writes a fresh document. Holding the
+    /// document loaded at open time meant decisions landed on disk and never appeared: the
+    /// footer kept saying "已确认 0" while the file said otherwise.
+    /// </summary>
+    private void ReloadTask()
+    {
+        if (_task is null) return;
+        _task = _service.GetTask(_task.TaskId);
+        _allItems = _service.BuildReviewItems(_task).ToList();
     }
 
     private void LoadTask(string taskId)
@@ -556,7 +570,7 @@ public sealed partial class MainWindow : Window
     {
         if (_task is null) return;
 
-        _allItems = _service.BuildReviewItems(_task).ToList();
+        ReloadTask();
         ApplyFilter();
 
         if (eventId is not null)
@@ -574,11 +588,25 @@ public sealed partial class MainWindow : Window
         if (_task is null) return;
 
         var summary = ReviewSummariser.Summarise(_allItems);
-        FooterText.Text =
+        var lowCoverage = _service.FindLowCoveragePages(_task.TaskId);
+
+        string footer =
             Path.GetFileName(_task.SourcePath) + " · " + _task.Events.Count + " 条 · " +
             "已确认 " + summary.Confirmed + " · 待校对 " + summary.Pending + " · " +
             "有建议 " + summary.WithSuggestion + " · 不确定 " + summary.OcrUncertain + " · " +
             "缺文本 " + summary.MissingText + " · 页 " + _task.Pages.Count;
+
+        // A page that was read and returned far fewer lines than it carries is the one
+        // failure a page size can fix, so it belongs in the footer. Unread pages are a
+        // different statement and are named as such, or an untouched task reads as broken.
+        int unread = _service.CountUnreadPages(_task.TaskId);
+        if (unread > 0) footer += " · 未识别 " + unread + " 页";
+
+        if (lowCoverage.Count > 0)
+            footer += " · 漏行页 " + lowCoverage.Count +
+                      "（最差 " + lowCoverage.Min(p => p.Coverage).ToString("P0") + "）";
+
+        FooterText.Text = footer;
     }
 
     /// <summary>

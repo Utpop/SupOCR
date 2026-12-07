@@ -544,6 +544,15 @@ public sealed class SupServer
             ["pending"] = summary.Pending,
             ["missingText"] = summary.MissingText,
             ["completion"] = Math.Round(summary.CompletionRatio, 4),
+            ["lowCoveragePages"] = new JsonArray(_service.FindLowCoveragePages(taskId)
+                .Select(p => (JsonNode)new JsonObject
+                {
+                    ["pageNumber"] = p.PageNumber,
+                    ["slots"] = p.Slots,
+                    ["filled"] = p.Filled,
+                    ["coverage"] = p.Coverage,
+                    ["state"] = p.State,
+                }).ToArray()),
         });
     }
 

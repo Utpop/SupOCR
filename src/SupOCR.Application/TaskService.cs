@@ -606,6 +606,56 @@ public sealed class TaskService
     private static string DescribeLayout(PageLayoutOptions layout)
         => $"{layout.MaxSlots} 槽 / {layout.CanvasWidth}x{layout.CanvasHeight}";
 
+    /// <summary>
+    /// Pages that were read but came back with far fewer lines than they carry slots.
+    ///
+    /// This is the observable symptom of the one failure a page size can fix: a reader that
+    /// skips rows on a crowded page. A page with 39 slots and 12 lines is not "mostly done",
+    /// it is a page whose remaining 27 rows will silently export as missing text.
+    ///
+    /// A page with no lines at all is deliberately excluded: it has not been read yet, and
+    /// calling that "low coverage" makes an untouched task look like a broken one. Use
+    /// <see cref="CountUnreadPages"/> for that.
+    /// </summary>
+    public IReadOnlyList<PageCoverage> FindLowCoveragePages(string taskId, double threshold = 0.8)
+    {
+        var doc = GetTask(taskId);
+        var byEvent = doc.Ocr.Values.ToDictionary(o => o.EventId, o => o, StringComparer.Ordinal);
+
+        var result = new List<PageCoverage>();
+
+        foreach (var page in doc.Pages.OrderBy(p => p.PageNumber))
+        {
+            int slots = page.Slots.Count;
+            if (slots == 0) continue;
+
+            int filled = page.Slots.Count(s => byEvent.ContainsKey(s.EventId) && !string.IsNullOrWhiteSpace(byEvent[s.EventId].Text));
+            if (filled == 0) continue;
+
+            double ratio = (double)filled / slots;
+
+            if (ratio < threshold)
+            {
+                result.Add(new PageCoverage(page.PageNumber, slots, filled,
+                    Math.Round(ratio, 3), page.State.ToString()));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Pages where not one slot has text: work that has not been started.</summary>
+    public int CountUnreadPages(string taskId)
+    {
+        var doc = GetTask(taskId);
+        var withText = doc.Ocr.Values
+            .Where(o => !string.IsNullOrWhiteSpace(o.Text))
+            .Select(o => o.EventId)
+            .ToHashSet(StringComparer.Ordinal);
+
+        return doc.Pages.Count(p => p.Slots.Count > 0 && !p.Slots.Any(s => withText.Contains(s.EventId)));
+    }
+
     /// <summary>Removes a task and everything it wrote. Used by the task list, not by review.</summary>
     public void DeleteTask(string taskId)
     {
@@ -637,6 +687,8 @@ public sealed class TaskService
         return SrtWriter.Build(lines);
     }
 }
+
+public sealed record PageCoverage(int PageNumber, int Slots, int Filled, double Coverage, string State);
 
 public sealed record RebuildResult(string TaskId, int Pages, int Slots, string LayoutName, int EventsKept);
 
