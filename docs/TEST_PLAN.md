@@ -29,7 +29,12 @@ test host entirely.
 | Export gate | strict export refuses unreviewed rows, strict export succeeds after confirming, permissive export still writes, delete removes the tree |
 | Rebuild | refuses without a source file, a fresh document loses stored text until restored |
 
-94 tests, all green.
+| Coverage | unread pages are not low coverage, holes are reported per page, empty text counts as missing |
+| Cancellation | a cancelled page returns to pending, cancelling before start leases nothing |
+| Proofreading runner | proposals never become final text, decided rows are skipped, a failed batch keeps the rest, MaxEvents caps spend |
+| Presets | name resolves to the right slot count, unknown names resolve to nothing, every preset fits its canvas |
+
+125 tests, all green.
 
 ## Not covered yet
 
@@ -37,8 +42,11 @@ test host entirely.
   not asserted, and the sample media is not in the repository.
 - MCP tool behaviour. Verified by `tools/e2e_mcp.py`, which drives 14 tools over stdio and
   asserts the observable results; it is a script, not part of `dotnet run` on the tests.
-- Real agent OCR accuracy: page size, glyph height and label coverage have not been
-  measured against a live vision model yet.
+- Real agent OCR accuracy is measured by hand on three pages
+  (`docs/OCR_WORKFLOW.md`: 36/36 labels, 0 misreads), not asserted in the suite, because
+  only a vision model can read them.
+- Desktop UI actions are verified by `tools/ui_click_test.ps1`, not by the suite
+  (`docs/UI_VERIFICATION.md`).
 - Direct API OCR against the live endpoint: exercised against a geometry-accurate mock
   instead, see `docs/DIRECT_API_VERIFICATION.md`.
 

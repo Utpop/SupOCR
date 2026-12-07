@@ -74,7 +74,8 @@ duplicates.
 
 ## Open items
 
-- Direct API OCR and Direct API proofreading are not implemented.
+- Direct API OCR and proofreading are implemented; neither has been run against a live
+  endpoint. See `docs/DIRECT_API_VERIFICATION.md` for what a mock can and cannot prove.
 - Page size is fixed by the layout key; automatic downshift on label loss is designed
   but not written.
 - Export gate warns but does not block on unconfirmed rows.
