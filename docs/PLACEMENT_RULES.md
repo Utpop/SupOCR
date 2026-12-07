@@ -24,6 +24,24 @@ the helper would have changed nothing in either rendering path.
 Both are fixed: one helper, called by both, and `CroppedObjectTests` asserts the offsets with a
 window that is not at the origin — the case the corpus cannot produce.
 
+## A second flag the corpus never sets
+
+`paletteUpdateOnly` on a composition means "re-colour what is already on screen", not "show
+something new". The decoder parsed the flag and never read it, so each palette update became a
+display set, an event, and a subtitle candidate.
+
+A constructed stream — one picture, one palette update, one clear — measured the difference:
+
+| | Before | After |
+|---|---|---|
+| display sets | 3 | 2 |
+| events (raw) | 2 | 1 |
+| fade frames merged | 1 | 0 |
+
+The old behaviour only looked harmless because the merger's shape similarity rejoined the two
+events: the update carries the same object, so the ink matched. A palette update that changes
+the ink enough would have survived as a bogus cue, and every fade step would have added one.
+
 ## What this says about the corpus
 
 Nine films is good coverage for parsing, timing and region splitting, and no coverage at all for

@@ -1,6 +1,6 @@
 # Proving the tests can fail
 
-Twenty invariants, each broken on purpose, each required to fail the suite.
+Twenty-three invariants, each broken on purpose, each required to fail the suite.
 
 A test that passes when the behaviour it describes is broken is worse than no test: it buys
 false confidence and hides the regression it was written for. `tools/mutation_check.sh`
@@ -34,6 +34,7 @@ bash tools/mutation_check.sh
 | swap Cr and Cb | red text must stay red |
 | skip the studio-range expansion | white text must not composite as grey |
 | place a cropped object absolutely | the window origin must still apply |
+| turn a palette update into an event | a re-colour is not a subtitle |
 
 ## The colour pair is the instructive one
 
@@ -65,5 +66,15 @@ mid-mutation, which is how the first attempt produced nonsense results — so it
 and refuses to start if one exists, and restores `src/` from git on exit, including on a
 crash.
 
+## It deleted a fix once
+
+The script restores `src/` with `git checkout` on exit. That is correct for its own mutations
+and wrong for anything uncommitted: it silently reverted a fix that was in progress, and the
+next test run failed on code that had nothing to do with the mutation.
+
+It now refuses to start when `src/` is dirty, so the only thing git can undo is the script's own
+work. The failure it caused was a useful reminder that a tool with write access to the source
+tree has to be explicit about what it owns.
+
 It is wired into `tools/verify.sh` as a full-run-only check, because it rewrites the tree and
-takes about two minutes.
+takes about four minutes.
