@@ -148,6 +148,19 @@ record "deepseek box mapping" $?
 kill $MOCK_PID 2>/dev/null
 wait $MOCK_PID 2>/dev/null
 
+section "mutation"
+if [ "$QUICK" -eq 1 ]; then
+    skip "mutation check" "--quick (rewrites sources; run it deliberately)"
+else
+    bash tools/mutation_check.sh > /tmp/supocr-mutation.log 2>&1
+    if grep -q "NOT CAUGHT" /tmp/supocr-mutation.log; then
+        grep "NOT CAUGHT" /tmp/supocr-mutation.log | sed 's/^/      /'
+        record "every invariant is covered by a test" 1
+    else
+        record "every invariant is covered by a test" 0
+    fi
+fi
+
 section "full film"
 if [ "$QUICK" -eq 1 ]; then
     skip "98-page run" "--quick"

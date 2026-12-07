@@ -48,7 +48,10 @@ test host entirely.
 | Rebuild failure | a rebuild without a source fails before touching anything, and a failed rebuild leaves no snapshot behind |
 | Transport | a garbage frame gets -32700, a batch array gets -32600, blank lines are skipped, reading continues after a bad frame, closed input ends the session, undecodable bytes are refused while valid Chinese passes through |
 
-187 tests, all green.
+190 tests, all green.
+
+`tools/mutation_check.sh` breaks twelve invariants one at a time and requires each to fail the
+suite; see `docs/MUTATION_CHECK.md`.
 
 ## Not covered yet
 

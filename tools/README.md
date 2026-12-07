@@ -45,6 +45,7 @@ Each of these exists because it caught a real defect.
 | `probe_protocol.py` | malformed frames, 2 MB frame, stdin close | a bad frame answered with silence |
 | `probe_utf8.py` | bytes that are not valid UTF-8 | corrupt bytes silently replaced, then acted on |
 | `bad_inputs.py` | empty, truncated, non-SUP, doubled files | "0 events" for four different situations |
+| `mutation_check.sh` | does breaking a rule actually fail a test | one invariant had no test at all |
 
 ## Support
 
