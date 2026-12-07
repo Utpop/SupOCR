@@ -5,9 +5,14 @@ tools/verify.sh          # everything, ~8 minutes
 tools/verify.sh --quick  # skip the full-film runs
 ```
 
-That is the entry point. It builds, runs the unit suite, exercises the CLI, the MCP server,
-the transport, two concurrent writers, the mock Direct API and a full 98-page film, then prints
-one verdict. Logs land in `/tmp/supocr-*.log`.
+That is the entry point. It stops any leftover server, clears the scratch stores, builds, runs
+the unit suite, exercises the CLI, the MCP server, the transport, two concurrent writers, the
+mock Direct API and a full 98-page film, then prints one verdict. Logs land in
+`/tmp/supocr-*.log`.
+
+It cleans up after itself because the earlier version did not: a mock left listening on a fixed
+port made the next run fail on that port, and the failure looked like a broken feature. The mock
+now takes a free port chosen at run time, and `kill_servers.ps1` runs before and after.
 
 Everything below answers one question. A check that passes for the wrong reason is the failure
 mode this project kept producing, so each script asserts the observable result rather than

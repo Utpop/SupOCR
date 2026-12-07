@@ -28,8 +28,8 @@ tools/verify.sh          # build, tests, CLI, MCP, transport, concurrency, a ful
 tools/verify.sh --quick  # skip the full-film runs
 ```
 
-19 checks, one verdict. `tools/README.md` says what each one answers and which defect it was
-written to catch.
+18 checks in `--quick`, 20 in full, one verdict. `tools/README.md` says what each one answers
+and which defect it was written to catch.
 
 ## Quick start
 

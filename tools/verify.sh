@@ -40,6 +40,12 @@ skip() {
     SKIP=$((SKIP + 1))
 }
 
+section "cleanup"
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/kill_servers.ps1 > /dev/null 2>&1
+record "stray servers stopped" 0
+rm -rf .e2e-data .e2e-damaged .e2e-args .e2e-recover .e2e-reimport .e2e-rebuildfail \
+       .e2e-empty .e2e-proto .e2e-utf8 .e2e-race .e2e-direct .e2e-scale 2>/dev/null
+
 section "build"
 dotnet build SupOCR.slnx -v q --nologo > /tmp/supocr-build.log 2>&1
 record "solution builds" $?
@@ -125,13 +131,22 @@ python -u tools/e2e_race.py > /tmp/supocr-race.log 2>&1
 record "two writers, one task" $?
 
 section "direct api (mock)"
-python -u tools/mock_deepseek.py 8811 > /tmp/supocr-mock.log 2>&1 &
+# A fixed port collides with a leftover mock, and the failure then looks like a broken
+# feature. Pick a free one.
+PORT=$(python -c "import socket; s=socket.socket(); s.bind(('127.0.0.1',0)); print(s.getsockname()[1]); s.close()")
+python -u tools/mock_deepseek.py "$PORT" > /tmp/supocr-mock.log 2>&1 &
 MOCK_PID=$!
-sleep 2
+
+for _ in $(seq 1 20); do
+    python -c "import socket,sys; s=socket.socket(); sys.exit(0 if s.connect_ex(('127.0.0.1',$PORT))==0 else 1)" && break
+    sleep 0.3
+done
+
 rm -rf .e2e-direct
-python -u tools/e2e_direct.py 8811 > /tmp/supocr-direct.log 2>&1
+python -u tools/e2e_direct.py "$PORT" > /tmp/supocr-direct.log 2>&1
 record "deepseek box mapping" $?
 kill $MOCK_PID 2>/dev/null
+wait $MOCK_PID 2>/dev/null
 
 section "full film"
 if [ "$QUICK" -eq 1 ]; then
@@ -145,6 +160,10 @@ else
     python -u tools/validate_srt.py .e2e-scale/scale.srt > /tmp/supocr-srt.log 2>&1
     record "srt passes strict validation" $?
 fi
+
+# Leave nothing running: a stray server holds the task directory open and the next run
+# fails to clean it up.
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/kill_servers.ps1 > /dev/null 2>&1
 
 section "summary"
 printf "  passed %d, failed %d, skipped %d\n" "$PASS" "$FAIL" "$SKIP"
