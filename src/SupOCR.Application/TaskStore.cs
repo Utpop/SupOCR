@@ -70,10 +70,23 @@ public sealed class TaskStore
             Directory.CreateDirectory(dir);
 
             var file = Path.Combine(dir, "task.json");
-            var tmp = file + ".tmp";
 
-            File.WriteAllText(tmp, JsonSerializer.Serialize(document, Options));
-            ReplaceWithRetry(tmp, file);
+            // Unique per write. A fixed "task.json.tmp" made two processes collide: the
+            // second overwrote the first's temp file, and the first's replace then either
+            // failed or published the other process's document, silently dropping an update.
+            var tmp = file + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
+
+            try
+            {
+                File.WriteAllText(tmp, JsonSerializer.Serialize(document, Options));
+                ReplaceWithRetry(tmp, file);
+            }
+            finally
+            {
+                // A failed replace leaves the temp file behind; nothing reads it, but an
+                // accumulating pile in the task directory is a bad look and confuses greps.
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
         }
     }
 
@@ -108,17 +121,59 @@ public sealed class TaskStore
     }
 
     /// <summary>
-    /// Read-modify-write under a per-task lock. Every mutation goes through this so two
-    /// writers cannot both read the same snapshot and overwrite each other.
+    /// Read-modify-write under a lock that spans processes.
+    ///
+    /// The in-process monitor alone is not enough: the MCP server and the desktop app both
+    /// open this store, and each holds its own object graph. Two processes then load the same
+    /// snapshot, each applies its own change, and the second write wins — losing the first
+    /// outright. Measured before the file lock: half of the rows submitted by two processes
+    /// at once disappeared with no error on either side.
+    ///
+    /// A lock file beside the task document is used because it needs no extra dependency and
+    /// its lifetime is obvious: it is held only for the duration of one update.
     /// </summary>
     public T Update<T>(string taskId, Func<TaskDocument, T> mutate)
     {
         lock (LockFor(taskId))
         {
+            using var fileLock = AcquireProcessLock(taskId);
+
             var doc = Load(taskId) ?? throw new InvalidOperationException($"task not found: {taskId}");
             var result = mutate(doc);
             Save(doc);
             return result;
+        }
+    }
+
+    /// <summary>
+    /// Takes an exclusive handle on the task's lock file, waiting for a competing process.
+    ///
+    /// Retries rather than blocking forever: a crashed writer whose handle the OS has already
+    /// released is the normal case, and a stale lock must not wedge the tool.
+    /// </summary>
+    private IDisposable AcquireProcessLock(string taskId)
+    {
+        var dir = TaskDirectory(taskId);
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, ".update.lock");
+
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                    FileShare.None, 1, FileOptions.None);
+            }
+            catch (IOException) when (attempt < 600)
+            {
+                // Another process is mid-update. 600 attempts of 10 ms bounds the wait at
+                // roughly six seconds, far more than one update needs.
+                Thread.Sleep(10);
+            }
+            catch (UnauthorizedAccessException) when (attempt < 600)
+            {
+                Thread.Sleep(10);
+            }
         }
     }
 

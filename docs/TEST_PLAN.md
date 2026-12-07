@@ -38,8 +38,9 @@ test host entirely.
 | Multi-region events | both blocks survive submission, one review row each, one joined cue on export, preview matches export, decisions are per block, coverage counts slots |
 | Alias fill | a duplicate inherits the matching block, not the first one; a three-part legacy target still resolves |
 | Proofreading regions | both blocks are sent and stored separately, OCR text is never rewritten |
+| Concurrent writes | two stores updating one task keep every write, no temp files are left behind, a throwing update still releases the lock |
 
-146 tests, all green.
+149 tests, all green.
 
 ## Not covered yet
 
