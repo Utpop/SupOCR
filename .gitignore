@@ -18,6 +18,10 @@ out/
 tools/agent-pages/
 tools/bad-inputs/
 
+# a real film driven through MCP by tools/ocr_step.py, plus the page images it saved
+.ocr-live/
+tools/ocr-pages/
+
 # local tool output
 tools/*.png
 *.log
