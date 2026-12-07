@@ -153,8 +153,8 @@ quotes. Punctuation is the first thing a transcription drops, so it is the thing
 checking.
 
 ```bash
-python -u tools/fetch_pages.py 1 2 3      # writes tools/agent-pages/page_NNN.png
-# read the images, then
+python -u tools/fetch_pages.py TASK_ID OUT_DIR FIRST_PAGE LAST_PAGE
+# writes OUT_DIR/qNNN.png for each composed page, then read the images
 python -u tools/submit_agent_pages.py
 ```
 
