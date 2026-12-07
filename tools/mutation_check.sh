@@ -214,6 +214,16 @@ mutate "regions exported separately" \
     'GroupBy(i => i.EventId)' \
     'GroupBy(i => (i.EventId, i.RegionIndex))'
 
+# 25. a saved key must not sit on disk in the clear
+# The replacement has to compile: an earlier version short-circuited a call whose out
+# parameter then had no definite assignment, and the run reported SKIP instead of a result.
+mutate "api key written in the clear" \
+    "src/SupOCR.Application/ApiSettings.cs" \
+    'return Dpapi.TryProtect(value, out var protectedText)
+            ? ProtectedPrefix + protectedText
+            : PlainPrefix + value;' \
+    'return PlainPrefix + value;'
+
 dotnet build SupOCR.slnx -v q --nologo > /dev/null 2>&1
 rm -rf "$LOCK"
 trap - EXIT

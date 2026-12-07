@@ -1,6 +1,6 @@
 # Proving the tests can fail
 
-Twenty-four invariants, each broken on purpose, each required to fail the suite.
+Twenty-five invariants, each broken on purpose, each required to fail the suite.
 
 A test that passes when the behaviour it describes is broken is worse than no test: it buys
 false confidence and hides the regression it was written for. `tools/mutation_check.sh`
@@ -38,6 +38,7 @@ bash tools/mutation_check.sh
 | ignore the palette id | the colours the stream names must be the colours shown |
 | accept a spliced timestamp stream | a backwards jump is a broken file, not a subtitle |
 | drop an undecodable object | a missing subtitle must be reported, not hidden |
+| write the API key in the clear | a credential must not sit on disk as text |
 
 ## The colour pair is the instructive one
 
