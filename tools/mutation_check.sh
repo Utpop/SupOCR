@@ -190,7 +190,13 @@ mutate "palette id ignored" \
     '_palettes.TryGetValue(pendingPcs.PaletteId, out var named)' \
     'false && _palettes.TryGetValue(pendingPcs.PaletteId, out var named)'
 
-# 17. a failed page must not be retried forever within one run
+# 17. a backward timestamp jump must be reported
+mutate "spliced timestamps accepted silently" \
+    "src/SupOCR.Pgs/SupReader.cs" \
+    'if (previousPts >= 0 && pts < previousPts - BackwardTolerance)' \
+    'if (false)'
+
+# 18. a failed page must not be retried forever within one run
 mutate "failed page retried forever" \
     "src/SupOCR.Application/OcrRunner.cs" \
     'attempted.Add(page.PageNumber);' \
