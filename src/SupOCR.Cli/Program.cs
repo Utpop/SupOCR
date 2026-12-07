@@ -340,8 +340,25 @@ if (pageDir != null)
         Console.Error.WriteLine($"unknown mode: {pageMode}; use agent, document or compact");
         return 2;
     }
+
     var sw3 = Stopwatch.StartNew();
-    var pages = PageComposer.Compose(cropsInOrder, options, pageDir, "pages", out var aliases);
+    IReadOnlyList<ComposedPage> pages;
+    IReadOnlyDictionary<string, (string eventId, int regionIndex, string label, int pageNumber)> aliases;
+
+    try
+    {
+        Directory.CreateDirectory(pageDir);
+        pages = PageComposer.Compose(cropsInOrder, options, pageDir, "pages", out aliases);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        // Writing page images is the one step that touches a path the user chose, so it is the
+        // most likely place to fail. A stack trace and exit 0 is the worst answer: it looks
+        // like a crash to a human and like success to a script.
+        Console.Error.WriteLine($"cannot write pages to {Path.GetFullPath(pageDir)}: {ex.Message}");
+        return 2;
+    }
+
     sw3.Stop();
 
     int slots = pages.Sum(p => p.Page.Slots.Count);

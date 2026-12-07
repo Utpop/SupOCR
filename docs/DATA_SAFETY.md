@@ -222,3 +222,18 @@ leftover backups: []
 
 A successful rebuild leaves no snapshot either, and the full-film rebuild still preserves
 both blocks of a two-block event, the human decision and its per-block confirmed state.
+
+## The CLI printing a stack trace and exiting 0
+
+`--pages /unwritable/path` produced an unhandled exception: a stack trace on stderr, and exit
+code 0. That is the worst possible combination — it looks like a crash to a human and like
+success to a script.
+
+Writing page images is the one CLI step that touches a path the user chose, so it is the most
+likely place to fail. It is now caught and reported:
+
+```
+cannot write pages to C:\nonexistent-root\pages: Access to the path is denied.
+```
+
+with exit code 2. A writable path still exits 0.

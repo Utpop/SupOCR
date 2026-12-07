@@ -45,8 +45,9 @@ test host entirely.
 | Damaged tasks | one broken document does not hide healthy tasks, damage is reported with a reason, "unreadable" is distinguished from "not found", a damaged directory can be deleted |
 | Page budget | a window larger than the budget processes exactly the budget, repeated capped runs drain every page exactly once |
 | Recovery | a missing image is listed rather than discovered per page, a damaged page stays available, an expired lease can be taken again, a deleted task disappears from every listing |
+| Rebuild failure | a rebuild without a source fails before touching anything, and a failed rebuild leaves no snapshot behind |
 
-177 tests, all green.
+179 tests, all green.
 
 ## Not covered yet
 
