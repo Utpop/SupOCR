@@ -97,6 +97,22 @@ public sealed partial class MainWindow : Window
         // wide crop is either clipped or left too small to read.
         ImageScroller.SizeChanged += (_, _) => ApplyPreviewZoom();
 
+        // A one-line content swap, used only to tell "WinUI cannot paint here" apart from
+        // "this window's XAML cannot paint here".
+        if (Environment.GetEnvironmentVariable("SUPOCR_MINIMAL_UI") == "1")
+        {
+            var panel = new Grid { Background = new SolidColorBrush(Colors.DarkOrange) };
+            panel.Children.Add(new TextBlock
+            {
+                Text = "MINIMAL PROBE 最小渲染测试",
+                FontSize = 32,
+                Foreground = new SolidColorBrush(Colors.Black),
+                Margin = new Thickness(40),
+            });
+            Content = panel;
+            App.Log("minimal UI installed");
+        }
+
         Activated += OnFirstActivated;
         RootGrid.Loaded += (_, _) =>
         {

@@ -17,6 +17,27 @@ the difference matters for anyone debugging this later.
 | `PrintWindow` capture | also white |
 | Force resize + `RedrawWindow` | still white |
 | `git stash` of the app code on the same machine | still white |
+| a bare `TextBlock` as the whole window content | still white |
+
+## The decisive experiment
+
+`SUPOCR_MINIMAL_UI=1` replaces the window's content with a single 32 px `TextBlock`:
+
+```csharp
+Content = new TextBlock { Text = "MINIMAL PROBE 最小渲染测试", FontSize = 32, Margin = new Thickness(40) };
+```
+
+It also does not paint. A bare text run has no layout to collapse, no theme resource to
+resolve and no image to decode.
+
+Replacing it with a `Grid` filled with `Colors.DarkOrange` does not paint either. A solid
+rectangle is the simplest thing a compositor can present, so the conclusion is not about
+text rendering, XAML parsing, layout or this application: **WinUI cannot present a frame in
+this session at all.** Every screenshot probe below is white for that reason and no further
+screenshot will change it.
+
+The probes are kept behind `SUPOCR_MINIMAL_UI`, because they answer this question in one
+launch instead of an hour of captures.
 
 ## What that rules out
 
