@@ -152,7 +152,18 @@ mutate "rle run overflows the row" \
     'length = width - x;' \
     'length = Math.Max(length, width);'
 
-# 13. a failed page must not be retried forever within one run
+# 13. colour conversion must keep its channels and range
+mutate "cr and cb swapped" \
+    "src/SupOCR.Pgs/PgsPalette.cs" \
+    'double cbD = cb - 128.0;' \
+    'double cbD = cr - 128.0;'
+
+mutate "studio range not expanded" \
+    "src/SupOCR.Pgs/PgsPalette.cs" \
+    'double yy = y is >= 16 and <= 235 ? (y - 16) * 255.0 / 219.0 : y;' \
+    'double yy = y;'
+
+# 14. a failed page must not be retried forever within one run
 mutate "failed page retried forever" \
     "src/SupOCR.Application/OcrRunner.cs" \
     'attempted.Add(page.PageNumber);' \

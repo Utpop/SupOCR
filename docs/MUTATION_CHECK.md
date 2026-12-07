@@ -1,6 +1,6 @@
 # Proving the tests can fail
 
-Seventeen invariants, each broken on purpose, each required to fail the suite.
+Nineteen invariants, each broken on purpose, each required to fail the suite.
 
 A test that passes when the behaviour it describes is broken is worse than no test: it buys
 false confidence and hides the regression it was written for. `tools/mutation_check.sh`
@@ -31,6 +31,18 @@ bash tools/mutation_check.sh
 | hand one lease to two owners | a page is held by one channel at a time |
 | leave a submitted page leased | a done page must not look busy |
 | let an RLE run overflow its row | decoded pixels must stay inside the object |
+| swap Cr and Cb | red text must stay red |
+| skip the studio-range expansion | white text must not composite as grey |
+
+## The colour pair is the instructive one
+
+Swapping `Cr` and `Cb` turns saturated red into blue. A test written by transcribing the
+conversion formula cannot catch it, because the formula would be transcribed the same way in
+both places. `PaletteColourTests` therefore asserts against known BT.601 values — Y=81,
+Cr=240, Cb=90 is red — rather than against the implementation.
+
+The same applies to the studio-range expansion: the check is that Y=16 is black and Y=235 is
+white, which is what a viewer sees, not what the arithmetic says.
 
 ## What it found
 
