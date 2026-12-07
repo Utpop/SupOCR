@@ -36,6 +36,8 @@ bash tools/mutation_check.sh
 | place a cropped object absolutely | the window origin must still apply |
 | turn a palette update into an event | a re-colour is not a subtitle |
 | ignore the palette id | the colours the stream names must be the colours shown |
+| accept a spliced timestamp stream | a backwards jump is a broken file, not a subtitle |
+| drop an undecodable object | a missing subtitle must be reported, not hidden |
 
 ## The colour pair is the instructive one
 
