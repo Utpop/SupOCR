@@ -58,6 +58,7 @@ public sealed class OcrRunner
         var task = _service.GetTask(taskId);
         int total = task.Pages.Count;
         int budget = Math.Min(options.MaxPages, options.LimitPages ?? options.MaxPages);
+        int window = Math.Max(1, options.Concurrency);
 
         int processed = 0, filled = 0, empty = 0, failed = 0;
         var failures = new List<string>();
@@ -67,76 +68,110 @@ public sealed class OcrRunner
         // whole budget and starve every page after it.
         var attempted = new HashSet<int>();
 
+        // Pages are leased a window at a time and read in parallel. Leasing stays sequential
+        // because it mutates the task document; only the network calls overlap, which is
+        // where the time actually goes.
         while (processed < budget)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Lease inside the loop so a page claimed elsewhere is skipped, not duplicated.
-            var handout = _service.LeaseNextPage(taskId, "direct-api", TimeSpan.FromMinutes(10), attempted);
-            if (handout is null) break;
-
-            attempted.Add(handout.Page.PageNumber);
-
-            var page = handout.Page;
-            OcrPageResult result;
-
-            try
+            var chunk = new List<PageRecord>();
+            while (chunk.Count < window && processed + chunk.Count < budget)
             {
-                var doc = _service.GetTask(taskId);
-                var path = _service.GetPageImagePath(doc, page);
-                var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
+                var handout = _service.LeaseNextPage(taskId, "direct-api", TimeSpan.FromMinutes(10), attempted);
+                if (handout is null) break;
+                attempted.Add(handout.Page.PageNumber);
+                chunk.Add(handout.Page);
+            }
 
-                result = await _engine.ReadPageAsync(new OcrPageRequest
+            if (chunk.Count == 0) break;
+
+            var results = await Task.WhenAll(chunk.Select(page => ReadOneAsync(taskId, page, cancellationToken)));
+
+            bool stop = false;
+            bool cancelled = false;
+
+            foreach (var (page, result, error) in results)
+            {
+                if (error is OperationCanceledException)
                 {
-                    PageNumber = page.PageNumber,
-                    ImageBytes = bytes,
-                    MimeType = "image/png",
-                    Width = page.Width,
-                    Height = page.Height,
-                    Labels = page.Slots.Select(s => s.Label).ToList(),
-                    Slots = SlotHints(page),
-                }, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                _service.ReleasePage(taskId, page.PageNumber);
-                throw;
-            }
-            catch (Exception ex)
-            {
-                // A failed page goes back to pending so a later run retries it; it is not
-                // marked done, because a silent skip would leave a hole in the SRT.
-                _service.ReleasePage(taskId, page.PageNumber);
-                failed++;
-                failures.Add($"page {page.PageNumber}: {ex.Message}");
+                    // The page goes back so a later run can read it; the rest of the window
+                    // is still stored below, because those pages were read and paid for.
+                    _service.ReleasePage(taskId, page.PageNumber);
+                    cancelled = true;
+                    continue;
+                }
+
+                if (error is not null)
+                {
+                    // A failed page goes back to pending so a later run retries it; it is not
+                    // marked done, because a silent skip would leave a hole in the SRT.
+                    _service.ReleasePage(taskId, page.PageNumber);
+                    failed++;
+                    failures.Add($"page {page.PageNumber}: {error.Message}");
+                    processed++;
+                    continue;
+                }
+
+                var rows = result!.Lines.Select(l => (l.Label, l.Text, l.Uncertain)).ToList();
+                var outcome = _service.SubmitPageOcr(taskId, page.PageNumber, rows,
+                    result.EngineName, result.ModelName);
+
+                filled += outcome.Accepted;
+                empty += page.Slots.Count - outcome.Accepted;
                 processed++;
-                continue;
+
+                progress?.Report(new OcrRunProgress(processed, total, filled, empty));
+
+                // Coverage floor: a page that returns nothing usually means the endpoint is
+                // returning an error body or the prompt lost the image, not that it is blank.
+                double coverage = page.Slots.Count == 0 ? 1 : (double)outcome.Accepted / page.Slots.Count;
+                if (page.Slots.Count > 0 && coverage < options.AbortBelowLineCoverage)
+                {
+                    failures.Add($"page {page.PageNumber}: only {outcome.Accepted}/{page.Slots.Count} lines came back; stopping");
+                    stop = true;
+                }
             }
 
-            var rows = result.Lines
-                .Select(l => (l.Label, l.Text, l.Uncertain))
-                .ToList();
-
-            var outcome = _service.SubmitPageOcr(taskId, page.PageNumber, rows,
-                result.EngineName, result.ModelName);
-
-            filled += outcome.Accepted;
-            empty += page.Slots.Count - outcome.Accepted;
-            processed++;
-
-            progress?.Report(new OcrRunProgress(processed, total, filled, empty));
-
-            // Coverage floor: a page that returns nothing usually means the endpoint is
-            // returning an error body or the prompt lost the image, not that it is blank.
-            double coverage = page.Slots.Count == 0 ? 1 : (double)outcome.Accepted / page.Slots.Count;
-            if (coverage < options.AbortBelowLineCoverage && page.Slots.Count > 0)
-            {
-                failures.Add($"page {page.PageNumber}: only {outcome.Accepted}/{page.Slots.Count} lines came back; stopping");
-                break;
-            }
+            if (cancelled) cancellationToken.ThrowIfCancellationRequested();
+            if (stop) break;
         }
 
         return new OcrRunResult(processed, filled, empty, failed, failures);
+    }
+
+    /// <summary>
+    /// Reads one leased page. Failures are returned rather than thrown so a whole window of
+    /// pages is not abandoned because one of them failed.
+    /// </summary>
+    private async Task<(PageRecord Page, OcrPageResult? Result, Exception? Error)> ReadOneAsync(
+        string taskId, PageRecord page, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var doc = _service.GetTask(taskId);
+            var path = _service.GetPageImagePath(doc, page);
+            var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
+
+            var result = await _engine.ReadPageAsync(new OcrPageRequest
+            {
+                PageNumber = page.PageNumber,
+                ImageBytes = bytes,
+                MimeType = "image/png",
+                Width = page.Width,
+                Height = page.Height,
+                Labels = page.Slots.Select(s => s.Label).ToList(),
+                Slots = SlotHints(page),
+            }, cancellationToken);
+
+            return (page, result, null);
+        }
+        // Cancellation is reported as a value, not thrown: a page that was cancelled inside
+        // a window must not abandon the pages beside it that already came back.
+        catch (Exception ex)
+        {
+            return (page, null, ex);
+        }
     }
 
     /// <summary>

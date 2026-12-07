@@ -45,6 +45,42 @@ Fixed by passing the set of already-attempted page numbers into
 `TaskService.LeaseNextPage`, which now skips them. `OcrRunnerFailureTests` pins both the
 failure count and the engine call count so a regression cannot hide behind retries.
 
+## A second defect this found
+
+`OcrRunOptions.Concurrency` was declared, documented as "pages processed in parallel", and
+never read. Every run was serial, which for a 98-page film means 98 round trips one after
+another.
+
+Implemented as a lease window: pages are leased `Concurrency` at a time (leasing mutates the
+task document, so it stays sequential) and the network calls overlap. Two consequences had
+to be handled and are now pinned by tests:
+
+- A page that fails inside a window is released and the rest of the window is still stored.
+  A whole-window exception would have thrown away pages that had already been read.
+- A cancellation releases only the cancelled page. Releasing the entire window lost the
+  pages that had come back successfully before the stop.
+
+`OcrRunnerConcurrencyTests` asserts the peak in-flight count, that `Concurrency = 1` stays
+serial, and that ten pages under a window of four are each submitted exactly once.
+
+## Scale run
+
+```bash
+python -u tools/e2e_scale.py
+```
+
+Walks an entire 98-page task through MCP, labels every page, then validates the exported SRT
+independently of the writer that produced it:
+
+| Assertion | Observed |
+|---|---|
+| pages submitted | 98 / 98 |
+| labels accepted | 1176, plus 23 aliases resolved to identical bitmaps |
+| events touched | 1176 distinct, no event seen twice |
+| coverage holes | 0 |
+| SRT cues | 1199, in PTS order, every cue numbered consecutively |
+| cues carrying their source page | 1199 |
+
 ## What remains unverified
 
 The live endpoint's own behaviour: real box coordinates, real page limits, real billing
