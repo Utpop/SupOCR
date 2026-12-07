@@ -47,6 +47,7 @@ test host entirely.
 | Recovery | a missing image is listed rather than discovered per page, a damaged page stays available, an expired lease can be taken again, a deleted task disappears from every listing |
 | Page geometry | every slot stays inside the canvas, slots do not overlap vertically, an oversized region is shrunk not dropped, a region taller than the canvas gets its own page, composition is deterministic |
 | Leasing | two owners never get the same page, an expired lease is reclaimable, release clears the owner, submit clears the lease, excluded pages are skipped |
+| Backward timestamps | small drift is silent, a jump of seconds is reported with its offset, forward gaps stay silent, many jumps are summarised rather than flooding |
 | Palette selection | the composition gets the palette it names, not the last parsed one; an unnamed palette falls back rather than rendering nothing |
 | Palette updates | a palette update is not a new event, an ordinary composition still is, the surviving event keeps its span |
 | Cropped objects | a cropped object is offset from its window, an uncropped one sits at the window origin, a zero-offset crop behaves like the corpus |
@@ -55,7 +56,7 @@ test host entirely.
 | Rebuild failure | a rebuild without a source fails before touching anything, and a failed rebuild leaves no snapshot behind |
 | Transport | a garbage frame gets -32700, a batch array gets -32600, blank lines are skipped, reading continues after a bad frame, closed input ends the session, undecodable bytes are refused while valid Chinese passes through |
 
-223 tests, all green.
+230 tests, all green.
 
 `tools/mutation_check.sh` breaks twelve invariants one at a time and requires each to fail the
 suite; see `docs/MUTATION_CHECK.md`.
