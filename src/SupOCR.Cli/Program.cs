@@ -233,6 +233,12 @@ Console.WriteLine($"regions     : {rawRegions} in {regionsByEvent.Count} events,
 Console.WriteLine($"warnings    : {doc.Warnings.Count}");
 foreach (var w in doc.Warnings.Take(6)) Console.WriteLine("  ! " + w);
 
+if (doc.Events.Count == 0)
+{
+    Console.WriteLine();
+    Console.WriteLine("no subtitles could be read from this file; see the warnings above.");
+}
+
 // --- fade merging -------------------------------------------------------------
 var merged = EventMerger.Merge(doc.Events, regionsByEvent, out int mergedAway);
 Console.WriteLine($"events      : {merged.Count} after merging {mergedAway} fade frames");

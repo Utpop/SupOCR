@@ -33,8 +33,10 @@ test host entirely.
 | Cancellation | a cancelled page returns to pending, cancelling before start leases nothing |
 | Proofreading runner | proposals never become final text, decided rows are skipped, a failed batch keeps the rest, MaxEvents caps spend |
 | Presets | name resolves to the right slot count, unknown names resolve to nothing, every preset fits its canvas |
+| Input diagnosis | an empty file says it is empty, a non-SUP says so, a truncated stream says where it ended, segments without a complete display set are named |
+| Concurrency | the window actually overlaps requests, `Concurrency = 1` stays serial, every page submitted exactly once |
 
-125 tests, all green.
+136 tests, all green.
 
 ## Not covered yet
 

@@ -36,8 +36,19 @@ public sealed class SupReader : IDisposable
             if (_header[0] != (byte)'P' || _header[1] != (byte)'G')
             {
                 long resync = Resync(offset);
-                _warnings.Add($"Lost sync at offset {offset}; skipped {resync - offset} bytes.");
-                if (resync < 0) yield break;
+
+                if (resync < 0)
+                {
+                    _warnings.Add(offset == 0
+                        ? "This file does not start with a SUP header and contains no segment marker anywhere."
+                        : $"Lost sync at offset {offset} and could not find another segment marker; stopping.");
+                    yield break;
+                }
+
+                _warnings.Add(offset == 0
+                    ? $"Skipped {resync} bytes of leading data before the first SUP segment."
+                    : $"Lost sync at offset {offset}; resumed {resync - offset} bytes later.");
+
                 offset = resync;
                 _stream.Seek(resync, SeekOrigin.Begin);
                 continue;
@@ -50,7 +61,8 @@ public sealed class SupReader : IDisposable
 
             if (size > MaxSegmentSize)
             {
-                _warnings.Add($"Absurd segment size {size} at offset {offset}; resyncing.");
+                _warnings.Add($"Segment at offset {offset} declares {size} bytes, which is not a plausible "
+                            + "segment size; looking for the next segment.");
                 long resync2 = Resync(offset + 1);
                 if (resync2 < 0) yield break;
                 offset = resync2;
@@ -62,7 +74,8 @@ public sealed class SupReader : IDisposable
             int got = ReadFully(data, 0, size);
             if (got != size)
             {
-                _warnings.Add($"Truncated payload at offset {offset} (wanted {size}, got {got}).");
+                _warnings.Add($"The file ends mid-segment at offset {offset}: "
+                            + $"{got} of {size} payload bytes are present.");
             }
 
             // Size-0 segments are legitimate: the End segment carries an empty payload.

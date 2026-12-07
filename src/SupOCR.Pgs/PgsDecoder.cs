@@ -50,6 +50,7 @@ public sealed class PgsDecoder
         long sourceOrder = 0;
         long firstPts = -1, lastPts = 0;
         int segmentCount = 0;
+        long streamLength = stream.CanSeek ? stream.Length : 0;
         int videoWidth = 1920, videoHeight = 1080;
         double frameRate = 24.0;
 
@@ -143,12 +144,31 @@ public sealed class PgsDecoder
 
         warnings.AddRange(reader.Warnings);
 
-        if (segmentCount == 0)
-        {
-            warnings.Add("No segments decoded; file may not be a SUP stream.");
-        }
+
 
         var events = TimelineBuilder.Build(displaySets, videoWidth, videoHeight, frameRate, maxEvents, warnings);
+
+        // "0 events" has three very different meanings and the count alone does not say
+        // which: the file is not a SUP, it is a SUP with no subtitle pictures, or the reader
+        // never found a complete display set. Each gets its own sentence, because the fix
+        // for each is different.
+        if (segmentCount == 0)
+        {
+            warnings.Add(streamLength == 0
+                ? "File is empty."
+                : "No segments decoded. The first 13 bytes are not a SUP header "
+                  + "(expected 'PG', a 90 kHz timestamp, a type byte and a size).");
+        }
+        else if (displaySets.Count == 0)
+        {
+            warnings.Add($"{segmentCount} segments read but no complete display set was assembled: "
+                       + "the stream ends before an End-of-Display-Set segment.");
+        }
+        else if (events.Count == 0)
+        {
+            warnings.Add($"{displaySets.Count} display sets read but every composition was empty, "
+                       + "so the file carries no subtitle pictures.");
+        }
 
         return new PgsDocument
         {
