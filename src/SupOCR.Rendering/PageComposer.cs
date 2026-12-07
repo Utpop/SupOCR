@@ -8,6 +8,11 @@ namespace SupOCR.Rendering;
 public sealed record PageLayoutOptions
 {
     public int CanvasWidth { get; init; } = 1920;
+
+    /// <summary>
+    /// Page height in pixels. The two reading modes want very different values, so pick a
+    /// preset rather than editing this: see <see cref="PageLayoutPresets"/>.
+    /// </summary>
     public int CanvasHeight { get; init; } = 1280;
     public int GlyphTargetHeight { get; init; } = 60;
     public double MaxScale { get; init; } = 2.5;
@@ -33,6 +38,7 @@ public sealed record PageLayoutOptions
     public int PaddingTop { get; init; } = 10;
     public int PaddingBottom { get; init; } = 10;
     public int SeparatorThickness { get; init; } = 2;
+    /// <summary>Slots per page. Must stay under CanvasHeight / slot height or it is moot.</summary>
     public int MaxSlots { get; init; } = 12;
 
     public byte BackgroundR { get; init; } = 26;

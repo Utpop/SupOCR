@@ -49,6 +49,24 @@ safe. Fixed by dropping the label glyph to 28 px (ending at x=100) and moving th
 origin to `LabelColumnWidth + LabelGap` = 136 px. `PageLayoutTests` now pins both
 inequalities so the overlap cannot come back.
 
+## Cost-driven layout: two presets
+
+The reading modes bill differently, so they get different page geometry.
+
+| Mode | Billing | Slots/page | Canvas | Pages for 1200 events |
+|---|---|---|---|---|
+| Agent (chat model) | per token, one row per slot | 12 | 1920x1280 | 98 |
+| Document OCR (`/v1/tools/ocr`) | **per page** | 40 | 1920x3280 | **31** |
+
+Measured on a 1199-event film: the tall page cuts pages by 68% and total image bytes
+stay at 20 MB either way. Under per-page billing that is the whole saving, and it comes
+from removing the `MaxSlots=12` cap rather than from shrinking anything.
+
+Agent mode deliberately keeps 12. A chat model must echo one printed label per row; every
+extra row is another chance to skip, renumber or hit an output limit, so a tall page buys
+nothing (the agent bills per token) while risking the label contract. The two presets live
+in `PageLayoutPresets` and are selected by `IOcrEngine.PreferredSlotsPerPage`.
+
 ## Agent contract
 
 `supocr_get_page` returns:

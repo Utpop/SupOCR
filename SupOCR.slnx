@@ -7,6 +7,7 @@
     <Project Path="src/SupOCR.Cli/SupOCR.Cli.csproj" />
     <Project Path="src/SupOCR.Domain/SupOCR.Domain.csproj" />
     <Project Path="src/SupOCR.Mcp/SupOCR.Mcp.csproj" />
+    <Project Path="src/SupOCR.Ocr/SupOCR.Ocr.csproj" />
     <Project Path="src/SupOCR.Pgs/SupOCR.Pgs.csproj" />
     <Project Path="src/SupOCR.Rendering/SupOCR.Rendering.csproj" />
     <Project Path="src/SupOCR.Subtitles/SupOCR.Subtitles.csproj" />

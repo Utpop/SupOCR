@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\src\SupOCR.Rendering\SupOCR.Rendering.csproj" />
     <ProjectReference Include="..\..\src\SupOCR.Subtitles\SupOCR.Subtitles.csproj" />
     <ProjectReference Include="..\..\src\SupOCR.Application\SupOCR.Application.csproj" />
+    <ProjectReference Include="..\..\src\SupOCR.Ocr\SupOCR.Ocr.csproj" />
   </ItemGroup>
 
 </Project>

@@ -10,7 +10,12 @@ namespace SupOCR.Application;
 /// <summary>Options that shape a new task. Part of the page cache identity.</summary>
 public sealed record TaskCreationOptions
 {
-    public PageLayoutOptions Layout { get; init; } = new();
+    /// <summary>
+    /// Page geometry. Defaults to the agent preset because that is the channel the app
+    /// ships with; pass the document-OCR preset when reading through a per-page billed
+    /// endpoint, where a taller page is strictly cheaper.
+    /// </summary>
+    public PageLayoutOptions Layout { get; init; } = PageLayoutPresets.Agent;
 
     /// <summary>Write per-event crop PNGs, which the review pane needs.</summary>
     public bool WriteRegionImages { get; init; } = true;

@@ -120,6 +120,17 @@ public sealed class SupServer
                 "Task progress: pages, OCR coverage and review counts.",
                 Schema(("taskId", "string", "Task id", true))),
 
+            Tool("supocr_run_direct_api",
+                "Run the direct OCR API over pending pages instead of waiting for an agent. " +
+                "Needs an endpoint and model; without them the call is refused rather than " +
+                "silently doing nothing.",
+                Schema(("taskId", "string", "Task id", true),
+                       ("endpoint", "string", "Chat completions URL", false),
+                       ("model", "string", "Model name", false),
+                       ("apiKey", "string", "Bearer token", false),
+                       ("limitPages", "integer", "Stop after this many pages", false),
+                       ("concurrency", "integer", "Pages in flight, default 2", false))),
+
             Tool("supocr_export_srt",
                 "Write an SRT from confirmed text and original timestamps.",
                 Schema(("taskId", "string", "Task id", true),
@@ -174,6 +185,7 @@ public sealed class SupServer
                 "supocr_submit_proofreading" => SubmitProofreading(args),
                 "supocr_update_subtitle" => UpdateSubtitle(args),
                 "supocr_get_status" => GetStatus(args),
+                "supocr_run_direct_api" => RunDirectApi(id, args),
                 "supocr_export_srt" => ExportSrt(args),
                 _ => JsonRpcChannel.Error(id, -32601, $"unknown tool: {name}"),
             };
@@ -472,6 +484,46 @@ public sealed class SupServer
             ["pending"] = summary.Pending,
             ["missingText"] = summary.MissingText,
             ["completion"] = Math.Round(summary.CompletionRatio, 4),
+        });
+    }
+
+    private JsonObject RunDirectApi(JsonNode? id, JsonObject args)
+    {
+        var taskId = RequireString(args, "taskId");
+        var endpoint = ArgString(args, "endpoint");
+        var model = ArgString(args, "model");
+
+        if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(model))
+        {
+            return JsonRpcChannel.Error(id, -32003,
+                "direct API needs both endpoint and model; nothing was called");
+        }
+
+        var engine = new SupOCR.Ocr.OpenAiCompatibleOcrEngine(new SupOCR.Ocr.OcrEngineOptions
+        {
+            Endpoint = endpoint,
+            Model = model,
+            ApiKey = ArgString(args, "apiKey"),
+        });
+
+        var runner = new OcrRunner(_service, engine);
+        var options = new OcrRunOptions
+        {
+            Concurrency = ArgInt(args, "concurrency", 2),
+            LimitPages = args["limitPages"] is null ? null : ArgInt(args, "limitPages", 1),
+        };
+
+        var result = runner.RunAsync(taskId, options, null, CancellationToken.None)
+            .GetAwaiter().GetResult();
+
+        return Text(new JsonObject
+        {
+            ["taskId"] = taskId,
+            ["pagesProcessed"] = result.PagesProcessed,
+            ["eventsFilled"] = result.EventsFilled,
+            ["eventsEmpty"] = result.EventsEmpty,
+            ["pagesFailed"] = result.PagesFailed,
+            ["failures"] = new JsonArray(result.Failures.Select(f => (JsonNode)f!).ToArray()),
         });
     }
 

@@ -12,6 +12,7 @@
     <ProjectReference Include="..\SupOCR.Pgs\SupOCR.Pgs.csproj" />
     <ProjectReference Include="..\SupOCR.Rendering\SupOCR.Rendering.csproj" />
     <ProjectReference Include="..\SupOCR.Subtitles\SupOCR.Subtitles.csproj" />
+    <ProjectReference Include="..\SupOCR.Ocr\SupOCR.Ocr.csproj" />
   </ItemGroup>
 
 </Project>
