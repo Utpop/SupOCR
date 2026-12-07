@@ -173,7 +173,13 @@ public sealed class TaskService
                 }).ToList(),
             }).ToList(),
             Events = eventRecords,
-            Aliases = aliases.ToDictionary(kv => kv.Key, kv => $"{kv.Value.label}|{kv.Value.pageNumber}|{kv.Value.eventId}"),
+            // The alias target records which REGION of the source event the picture came
+            // from. Storing only the event id made a two-block event fill both of its blocks
+            // from the first block's text, which is a wrong subtitle rather than a missing
+            // one -- harder to notice and worse to ship.
+            Aliases = aliases.ToDictionary(
+                kv => kv.Key,
+                kv => $"{kv.Value.label}|{kv.Value.pageNumber}|{kv.Value.eventId}|{kv.Value.regionIndex}"),
         };
 
         _store.Save(document);
@@ -316,19 +322,23 @@ public sealed class TaskService
             if (parts.Length < 3) continue;
 
             var sourceEventId = parts[2];
+            // Tasks written before regions were recorded have three parts and one region.
+            int sourceRegion = parts.Length > 3 && int.TryParse(parts[3], out var parsed) ? parsed : 0;
+
             var sep = key.IndexOf('|');
             if (sep <= 0) continue;
             var aliasEventId = key[..sep];
+            // The same rule on the alias side: third part is its region, absent means zero.
+            int aliasRegion = key.Length > sep + 1 && int.TryParse(key[(sep + 1)..], out var ar) ? ar : 0;
 
-            // An aliased event shares one bitmap, so it has exactly one region.
-            var aliasKey = OcrRecord.Key(aliasEventId, 0);
+            var aliasKey = OcrRecord.Key(aliasEventId, aliasRegion);
             if (doc.Ocr.ContainsKey(aliasKey)) continue;
-            if (!doc.Ocr.TryGetValue(OcrRecord.Key(sourceEventId, 0), out var source)) continue;
+            if (!doc.Ocr.TryGetValue(OcrRecord.Key(sourceEventId, sourceRegion), out var source)) continue;
 
             doc.Ocr[aliasKey] = new OcrRecord
             {
                 EventId = aliasEventId,
-                RegionIndex = 0,
+                RegionIndex = aliasRegion,
                 Text = source.Text,
                 PageNumber = source.PageNumber,
                 Label = source.Label,

@@ -29,7 +29,13 @@ rows still match. Everything else follows that key:
 - `SubmitPageOcr` keys by `slot.RegionIndex`
 - `BuildReviewItemsFor` emits one row per region, read from the page rather than from the OCR
   rows, so the row count is right before anything has been recognised
-- decisions, suggestions and the anti-aliasing alias fill use the same key
+- decisions, suggestions and the alias fill use the same key
+
+The alias fill needed a second fix. Its target string was `label|page|event`, and the fill
+copied from region 0 of that event. For a two-block source that copied the *top* block's text
+onto a duplicate of the *bottom* block: not a missing line but a wrong one, which is worse.
+The target now carries the source region (`label|page|event|region`), the alias side reads
+its own region from its key, and a three-part target from an older task still resolves.
 - `BuildFinalLines` groups rows by event and joins them top block first into one cue
 - coverage counts slots, not events
 
