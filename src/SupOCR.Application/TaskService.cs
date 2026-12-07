@@ -791,6 +791,23 @@ public sealed class TaskService
         return result;
     }
 
+    /// <summary>
+    /// Pages whose image file is gone.
+    ///
+    /// Reported rather than thrown so a broken task can be diagnosed in one call: the fix is
+    /// always the same — recompose — and the caller needs the full list to decide whether to.
+    /// </summary>
+    public IReadOnlyList<int> FindPagesWithoutImages(string taskId)
+    {
+        var doc = GetTask(taskId);
+
+        return doc.Pages
+            .Where(p => !File.Exists(GetPageImagePath(doc, p)))
+            .Select(p => p.PageNumber)
+            .OrderBy(n => n)
+            .ToList();
+    }
+
     /// <summary>Pages where not one slot has text: work that has not been started.</summary>
     public int CountUnreadPages(string taskId)
     {

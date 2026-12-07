@@ -395,7 +395,16 @@ public sealed class SupServer
         }
 
         var full = _service.GetPageImagePath(task, page);
-        if (!File.Exists(full)) throw new FileNotFoundException($"page image missing: {full}");
+        if (!File.Exists(full))
+        {
+            // The page is already leased at this point, so a bare "missing" leaves the caller
+            // with a stuck page and no idea what to do. Name the file, the page and the
+            // repair, because the only fix is re-composing.
+            throw new FileNotFoundException(
+                $"page {page.PageNumber} image is missing: {full}. "
+              + "Recompose this task with supocr_rebuild_pages, which recreates every page image "
+              + "and keeps the text already recognised.");
+        }
 
         var labelMap = new JsonObject();
         foreach (var kv in labels) labelMap[kv.Key] = kv.Value;
@@ -577,6 +586,8 @@ public sealed class SupServer
             ["pending"] = summary.Pending,
             ["missingText"] = summary.MissingText,
             ["completion"] = Math.Round(summary.CompletionRatio, 4),
+            ["pagesMissingImages"] = new JsonArray(_service.FindPagesWithoutImages(taskId)
+                .Select(n => (JsonNode)JsonValue.Create(n)).ToArray()),
             ["lowCoveragePages"] = new JsonArray(_service.FindLowCoveragePages(taskId)
                 .Select(p => (JsonNode)new JsonObject
                 {

@@ -233,7 +233,12 @@ Console.WriteLine($"regions     : {rawRegions} in {regionsByEvent.Count} events,
 Console.WriteLine($"warnings    : {doc.Warnings.Count}");
 foreach (var w in doc.Warnings.Take(6)) Console.WriteLine("  ! " + w);
 
-if (doc.Events.Count == 0)
+// Decided at the end: 0 = subtitles read, 1 = read but empty, 2 = bad usage.
+// A tool that exits 0 on a file it could not read is unusable from a script, because every
+// batch then looks successful.
+bool readNothing = doc.Events.Count == 0;
+
+if (readNothing)
 {
     Console.WriteLine();
     Console.WriteLine("no subtitles could be read from this file; see the warnings above.");
@@ -374,4 +379,6 @@ if (pageDir != null)
         Console.WriteLine($"page bytes  : avg {sizes.Average() / 1024:F0} KiB, max {sizes.Max() / 1024:F0} KiB");
 }
 
-return 0;
+// 1 means the file was read but produced no subtitles. A script batching a folder needs to
+// tell that apart from success; 0 is reserved for "something was read".
+return readNothing ? 1 : 0;

@@ -44,8 +44,9 @@ test host entirely.
 | MCP arguments | a string for an integer and a number for a string are both refused, a whole-number double is accepted, a missing argument is named, an unknown tool is rejected |
 | Damaged tasks | one broken document does not hide healthy tasks, damage is reported with a reason, "unreadable" is distinguished from "not found", a damaged directory can be deleted |
 | Page budget | a window larger than the budget processes exactly the budget, repeated capped runs drain every page exactly once |
+| Recovery | a missing image is listed rather than discovered per page, a damaged page stays available, an expired lease can be taken again, a deleted task disappears from every listing |
 
-173 tests, all green.
+177 tests, all green.
 
 ## Not covered yet
 

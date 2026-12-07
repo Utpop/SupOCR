@@ -159,3 +159,37 @@ The set now means "handled in this run": added on success and on failure, never 
 that is given back, and never on cancellation. Two tests pin it: a window of 5 against a budget
 of 7 processes exactly 7, and six capped runs of 4 over 12 pages drain every page exactly once
 with a seventh run finding nothing left.
+
+## Errors that did not say what to do
+
+Two failures were correct and useless.
+
+**A missing page image** reported the path and stopped. The page was already leased, so the
+caller was left with a stuck page and no recovery. It now names the page and the repair, and
+`supocr_get_status` lists every affected page so the decision can be made in one call:
+
+```json
+{"pagesMissingImages": [1]}
+```
+
+```
+page 1 image is missing: ...\pages\page_00001_....png. Recompose this task with
+supocr_rebuild_pages, which recreates every page image and keeps the text already recognised.
+```
+
+The page itself stays `Pending` throughout, so restoring the file and retrying works — verified
+by deleting the image, calling `get_page`, putting the file back, and calling again.
+
+**The CLI exited 0 on a file it could not read.** `supocr empty.sup` printed
+"no subtitles could be read from this file" and returned success, so a script batching a folder
+could not tell a good file from a broken one. The codes are now:
+
+| Code | Meaning |
+|---|---|
+| 0 | subtitles were read |
+| 1 | the file was read but produced no subtitles |
+| 2 | bad usage, missing file, unknown page mode |
+
+The first attempt at this was wrong in an instructive way: `return 1` sat inside the analysis
+section of a top-level-statements program, so it only skipped the rest of that section and the
+final `return 0` still won. The exit code is now decided once, at the end.
