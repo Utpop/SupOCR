@@ -62,13 +62,20 @@ public sealed class OcrRunner
         int processed = 0, filled = 0, empty = 0, failed = 0;
         var failures = new List<string>();
 
+        // A failed page goes back to pending so a later run can retry it, but inside this
+        // run it must not be handed out again: one broken page would otherwise consume the
+        // whole budget and starve every page after it.
+        var attempted = new HashSet<int>();
+
         while (processed < budget)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             // Lease inside the loop so a page claimed elsewhere is skipped, not duplicated.
-            var handout = _service.LeaseNextPage(taskId, "direct-api", TimeSpan.FromMinutes(10));
+            var handout = _service.LeaseNextPage(taskId, "direct-api", TimeSpan.FromMinutes(10), attempted);
             if (handout is null) break;
+
+            attempted.Add(handout.Page.PageNumber);
 
             var page = handout.Page;
             OcrPageResult result;

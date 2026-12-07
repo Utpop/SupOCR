@@ -207,13 +207,25 @@ public sealed class TaskService
     /// agent cannot wedge the task; a live lease keeps two callers off the same page.
     /// </summary>
     public PageHandout? LeaseNextPage(string taskId, string owner, TimeSpan lease)
+        => LeaseNextPage(taskId, owner, lease, null);
+
+    /// <summary>
+    /// Leases the next page, skipping any page number in <paramref name="exclude"/>.
+    ///
+    /// A failed page is released back to pending so a later run can retry it. Without an
+    /// exclusion set that same page is the next one the lease finds, so a systematically
+    /// broken page would be handed out until the run budget was gone and every page after
+    /// it never got a turn.
+    /// </summary>
+    public PageHandout? LeaseNextPage(string taskId, string owner, TimeSpan lease, ISet<int>? exclude)
     {
         return _store.Update(taskId, doc =>
         {
             var now = DateTimeOffset.UtcNow;
             var page = doc.Pages.FirstOrDefault(p =>
-                p.State == PageState.Pending ||
-                (p.State == PageState.Leased && p.LeaseExpiresAt is not null && p.LeaseExpiresAt < now));
+                (exclude is null || !exclude.Contains(p.PageNumber)) &&
+                (p.State == PageState.Pending ||
+                 (p.State == PageState.Leased && p.LeaseExpiresAt is not null && p.LeaseExpiresAt < now)));
 
             if (page is null) return null;
 

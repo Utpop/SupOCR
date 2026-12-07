@@ -39,7 +39,8 @@ test host entirely.
   asserts the observable results; it is a script, not part of `dotnet run` on the tests.
 - Real agent OCR accuracy: page size, glyph height and label coverage have not been
   measured against a live vision model yet.
-- Direct API OCR and proofreading paths do not exist.
+- Direct API OCR against the live endpoint: exercised against a geometry-accurate mock
+  instead, see `docs/DIRECT_API_VERIFICATION.md`.
 
 ## Regression corpus
 

@@ -183,6 +183,13 @@ public sealed partial class MainWindow : Window
         if (status is not null) StatusText.Text = status;
     }
 
+    /// <summary>
+    /// Imports a SUP file, asking for the page mode first.
+    ///
+    /// Slot count is baked into the page images and decides which Direct API channel can
+    /// read them, so it has to be chosen before composition. Defaulting silently would
+    /// hand a per-page endpoint a page it reads at a third of the density it could.
+    /// </summary>
     private async void OnOpenClick(object sender, RoutedEventArgs e)
     {
         var picker = new Windows.Storage.Pickers.FileOpenPicker();
@@ -194,13 +201,56 @@ public sealed partial class MainWindow : Window
         var file = await picker.PickSingleFileAsync();
         if (file is null) return;
 
+        var modeBox = new ComboBox
+        {
+            Header = "页模式",
+            SelectedIndex = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        modeBox.Items.Add("文档 OCR · 40 槽 / 1920x3280（按页计费通道，页数约为 1/3）");
+        modeBox.Items.Add("Agent · 12 槽 / 1920x1280（聊天视觉通道，标签回显更稳）");
+
+        var modeDialog = new ContentDialog
+        {
+            Title = "导入 " + Path.GetFileName(file.Path),
+            Content = new StackPanel
+            {
+                Spacing = 10,
+                Width = 480,
+                Children =
+                {
+                    modeBox,
+                    new TextBlock
+                    {
+                        Text = "页模式决定每页放多少条字幕，导入后由页面图片固化；"
+                             + "选错可以在任务里用「重建页面」切换，已识别的文本会保留。",
+                        TextWrapping = TextWrapping.Wrap,
+                        FontSize = 12,
+                        Opacity = 0.7,
+                    },
+                },
+            },
+            PrimaryButtonText = "导入",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+
+        if (await modeDialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var layout = modeBox.SelectedIndex == 0
+            ? SupOCR.Rendering.PageLayoutPresets.DocumentOcr
+            : SupOCR.Rendering.PageLayoutPresets.Agent;
+
         SetBusy(true, "正在解析…");
 
         try
         {
-            var result = await Task.Run(() => _service.CreateTask(file.Path));
+            var result = await Task.Run(() => _service.CreateTask(file.Path, null,
+                new TaskBuildOptions { Layout = layout }));
+
             LoadTask(result.TaskId);
-            SetBusy(false, $"解析完成：{result.MergedEvents} 条字幕 / {result.Pages} 页");
+            SetBusy(false, $"解析完成：{result.MergedEvents} 条字幕 / {result.Pages} 页 / {layout.MaxSlots} 槽");
         }
         catch (Exception ex)
         {
