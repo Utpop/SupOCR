@@ -45,6 +45,8 @@ public sealed partial class MainWindow : Window
     private readonly ObservableCollection<ReviewRow> _rows = new();
 
     private ReviewRow? _current;
+    private int _cropWidth;
+    private int _cropHeight;
 
     public MainWindow()
     {
@@ -59,9 +61,27 @@ public sealed partial class MainWindow : Window
         ItemList.ItemsSource = _rows;
         Title = "SupOCR - SUP/PGS 字幕 OCR";
 
+        // The compiled-in icon resource covers Explorer and the taskbar; an unpackaged
+        // WinUI window still starts with the default icon, so the title bar and Alt-Tab
+        // have to be told explicitly.
+        try
+        {
+            var ico = Path.Combine(AppContext.BaseDirectory, "Assets", "supocr.ico");
+            if (File.Exists(ico)) AppWindow.SetIcon(ico);
+            else App.Log("icon missing: " + ico);
+        }
+        catch (Exception ex)
+        {
+            App.Log("SetIcon failed: " + ex.Message);
+        }
+
         // Ctrl+Up / Ctrl+Down walk the list without leaving the text box focus.
         ItemList.KeyboardAccelerators[0].Invoked += (_, e) => { MoveSelection(1); e.Handled = true; };
         ItemList.KeyboardAccelerators[1].Invoked += (_, e) => { MoveSelection(-1); e.Handled = true; };
+
+        // A reviewer drags the window constantly; the preview has to follow the pane or a
+        // wide crop is either clipped or left too small to read.
+        ImageScroller.SizeChanged += (_, _) => ApplyPreviewZoom();
 
         Activated += OnFirstActivated;
         RootGrid.Loaded += (_, _) =>
@@ -225,6 +245,10 @@ public sealed partial class MainWindow : Window
         ExportButton.IsEnabled = hasRows;
         AcceptAllButton.IsEnabled = hasRows;
 
+        // Auto OCR only makes sense while pages are still outstanding; offering it on a
+        // finished task invites a second bill for text that is already there.
+        AutoButton.IsEnabled = _task.PendingPages > 0;
+
         ApplyFilter();
         UpdateFooter();
 
@@ -353,6 +377,47 @@ public sealed partial class MainWindow : Window
 
         PreviewImage.Source = new BitmapImage(new Uri(full));
         ImageInfoText.Text = record.CropWidth + "x" + record.CropHeight + " 原始字幕图";
+
+        FitPreview(record.CropWidth, record.CropHeight);
+    }
+
+    /// <summary>
+    /// Sizes the preview so a crop is enlarged enough to read but never beyond a sane zoom.
+    ///
+    /// Subtitle crops range from a 120x40 two-character cue to a 1920x200 full-width line.
+    /// Plain uniform scaling blows the small ones up to pane width until a glyph reads as
+    /// texture, and leaves the large ones unaffected. The rule is therefore: fit the pane,
+    /// but cap the enlargement at 3x of the crop's own pixels and never exceed the pane.
+    /// </summary>
+    private void FitPreview(int cropWidth, int cropHeight)
+    {
+        _cropWidth = cropWidth;
+        _cropHeight = cropHeight;
+        ApplyPreviewZoom();
+    }
+
+    private void ApplyPreviewZoom()
+    {
+        if (_cropWidth <= 0 || _cropHeight <= 0) return;
+
+        double raster = PreviewImage.XamlRoot?.RasterizationScale ?? 1.0;
+        const double MaxEnlargement = 3.0;
+
+        // Logical units are what XAML lays out in; the crop is measured in physical pixels.
+        double naturalWidth = _cropWidth / raster;
+        double naturalHeight = _cropHeight / raster;
+
+        // The pane, not the image, decides the ceiling. Capping the image at its own size
+        // let a wide crop overflow the pane and be clipped, which reads exactly like a
+        // truncated subtitle even though the crop underneath is complete.
+        double paneWidth = ImageScroller.ActualWidth > 48 ? ImageScroller.ActualWidth - 40 : naturalWidth;
+        double paneHeight = ImageScroller.ActualHeight > 48 ? ImageScroller.ActualHeight - 40 : naturalHeight;
+
+        double fit = Math.Min(paneWidth / naturalWidth, paneHeight / naturalHeight);
+        double zoom = Math.Min(fit, MaxEnlargement);
+
+        PreviewImage.Width = Math.Max(1, naturalWidth * zoom);
+        PreviewImage.Height = Math.Max(1, naturalHeight * zoom);
     }
 
     private static string Format(long pts)
@@ -428,6 +493,135 @@ public sealed partial class MainWindow : Window
             "已确认 " + summary.Confirmed + " · 待校对 " + summary.Pending + " · " +
             "有建议 " + summary.WithSuggestion + " · 不确定 " + summary.OcrUncertain + " · " +
             "缺文本 " + summary.MissingText + " · 页 " + _task.Pages.Count;
+    }
+
+    /// <summary>
+    /// Runs the direct OCR channel from the desktop app.
+    ///
+    /// The page images were composed for one of two readers and the choice is baked into
+    /// them, so the dialog asks which channel will read them rather than guessing from a
+    /// model name. Nothing is sent until the user confirms, and the run reports what it
+    /// actually did rather than closing silently on a partial failure.
+    /// </summary>
+    private async void OnAutoOcrClick(object sender, RoutedEventArgs e)
+    {
+        if (_task is null) return;
+
+        var endpointBox = new TextBox
+        {
+            Header = "接口地址",
+            Text = "https://api.deepseek.com/v1/tools/ocr",
+            PlaceholderText = "https://api.deepseek.com/v1/tools/ocr",
+        };
+
+        var keyBox = new PasswordBox
+        {
+            Header = "API 密钥",
+            PlaceholderText = "Bearer token",
+        };
+
+        var modeBox = new ComboBox { Header = "通道", SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        modeBox.Items.Add("文档 OCR（按页计费，页面 40 槽）");
+        modeBox.Items.Add("聊天视觉模型（按 token 计费，页面 12 槽）");
+
+        var limitBox = new NumberBox
+        {
+            Header = "最多处理页数（0 表示不限制）",
+            Value = 0,
+            Minimum = 0,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+        };
+
+        var panel = new StackPanel { Spacing = 10, Width = 460 };
+        panel.Children.Add(modeBox);
+        panel.Children.Add(endpointBox);
+        panel.Children.Add(keyBox);
+        panel.Children.Add(limitBox);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "只处理尚未识别或已过期的页；已识别的页不会被重新计费。"
+                 + "通道必须与建任务时选的页模式一致，否则需要先重建任务。",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            Opacity = 0.7,
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = "自动识别（Direct API）",
+            Content = panel,
+            PrimaryButtonText = "开始",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var apiKey = (keyBox.Password ?? string.Empty).Trim();
+        if (apiKey.Length == 0)
+        {
+            StatusText.Text = "没有填写密钥，未发起任何请求";
+            return;
+        }
+
+        bool documentMode = modeBox.SelectedIndex == 0;
+        var endpoint = (endpointBox.Text ?? string.Empty).Trim();
+
+        SupOCR.Ocr.IOcrEngine engine = documentMode
+            ? new SupOCR.Ocr.DeepSeekOcrEngine(new SupOCR.Ocr.DeepSeekOcrOptions
+            {
+                ApiKey = apiKey,
+                Endpoint = endpoint.Length == 0 ? "https://api.deepseek.com/v1/tools/ocr" : endpoint,
+            })
+            : new SupOCR.Ocr.OpenAiCompatibleOcrEngine(new SupOCR.Ocr.OcrEngineOptions
+            {
+                Endpoint = endpoint,
+                Model = "vision",
+                ApiKey = apiKey,
+            });
+
+        int limit = double.IsNaN(limitBox.Value) || limitBox.Value <= 0 ? 0 : (int)limitBox.Value;
+
+        SetBusy(true, "正在识别…");
+        AutoButton.IsEnabled = false;
+
+        var progress = new Progress<OcrRunProgress>(p =>
+            StatusText.Text = $"识别中 {p.PagesDone}/{p.PagesTotal} 页，已填 {p.EventsFilled} 条");
+
+        try
+        {
+            var runner = new OcrRunner(_service, engine);
+            var options = new OcrRunOptions { LimitPages = limit == 0 ? null : limit };
+
+            var result = await Task.Run(() => runner.RunAsync(_task.TaskId, options, progress, CancellationToken.None));
+
+            string summary = $"完成 {result.PagesProcessed} 页，填入 {result.EventsFilled} 条"
+                           + (result.PagesFailed > 0 ? $"，失败 {result.PagesFailed} 页" : string.Empty);
+
+            LoadTask(_task.TaskId);
+            SetBusy(false, summary);
+
+            if (result.Failures.Count > 0)
+            {
+                var detail = string.Join("\n", result.Failures.Take(8));
+                await new ContentDialog
+                {
+                    Title = "识别报告",
+                    Content = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
+                    CloseButtonText = "知道了",
+                    XamlRoot = Content.XamlRoot,
+                }.ShowAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            SetBusy(false, "识别失败：" + ex.Message);
+        }
+        finally
+        {
+            AutoButton.IsEnabled = _task is not null && _task.PendingPages > 0;
+        }
     }
 
     private async void OnExportClick(object sender, RoutedEventArgs e)

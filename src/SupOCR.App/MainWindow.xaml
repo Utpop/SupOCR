@@ -23,6 +23,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Button x:Name="OpenButton" Click="OnOpenClick" Content="打开 SUP" Grid.Column="0">
                 <Button.KeyboardAccelerators>
@@ -45,7 +46,8 @@
                     <KeyboardAccelerator Key="Delete" />
                 </Button.KeyboardAccelerators>
             </Button>
-            <Button x:Name="ExportButton" Click="OnExportClick" Content="导出 SRT" Grid.Column="7" IsEnabled="False">
+            <Button x:Name="AutoButton" Click="OnAutoOcrClick" Content="自动识别" Grid.Column="7" IsEnabled="False" />
+            <Button x:Name="ExportButton" Click="OnExportClick" Content="导出 SRT" Grid.Column="8" IsEnabled="False">
                 <Button.KeyboardAccelerators>
                     <KeyboardAccelerator Modifiers="Control" Key="E" />
                 </Button.KeyboardAccelerators>
@@ -113,9 +115,12 @@
                     <ScrollViewer x:Name="ImageScroller" Grid.Row="0"
                                   HorizontalScrollBarVisibility="Auto"
                                   VerticalScrollBarVisibility="Auto" ZoomMode="Disabled">
+                        <!-- Uniform with a cap set per image in code-behind: a short strip
+                             would otherwise be blown up to pane width until the glyphs read
+                             as texture, and a wide one would not shrink at all. -->
                         <Image x:Name="PreviewImage" Stretch="Uniform"
                                HorizontalAlignment="Center" VerticalAlignment="Center"
-                               Margin="12" MinHeight="200" />
+                               Margin="12" />
                     </ScrollViewer>
 
                     <Border Grid.Row="1" Padding="8,6" BorderThickness="0,1,0,0"

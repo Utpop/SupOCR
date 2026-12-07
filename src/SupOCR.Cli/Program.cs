@@ -15,6 +15,7 @@ string path = args[0];
 string? pageDir = null;
 string? regionDir = null;
 int maxEvents = int.MaxValue;
+int diagCount = 0;
 bool list = false;
 
 for (int i = 1; i < args.Length; i++)
@@ -24,11 +25,33 @@ for (int i = 1; i < args.Length; i++)
         case "--pages": pageDir = args[++i]; break;
         case "--region-images": regionDir = args[++i]; break;
         case "--max": maxEvents = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
+        case "--diag": diagCount = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
         case "--list": list = true; break;
     }
 }
 
 if (!File.Exists(path)) { Console.Error.WriteLine($"not found: {path}"); return 2; }
+
+// Sparse clip: an object whose decoded pixel extents touch its declared edge is suspect —
+// PGS text objects are trimmed to the glyph box, so ink on the last row or column means the
+// RLE stream was clipped or the declared size was too small.
+static string InkBounds(SupOCR.Pgs.PgsObject o)
+{
+    int minX = int.MaxValue, minY = int.MaxValue, maxX = -1, maxY = -1;
+    for (int y = 0; y < o.Height; y++)
+    {
+        for (int x = 0; x < o.Width; x++)
+        {
+            if (o.Pixels[y * o.Width + x] == 0) continue;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
+    }
+    if (maxX < 0) return "empty";
+    return $"{minX},{minY} {maxX - minX + 1}x{maxY - minY + 1}";
+}
 
 var sw = Stopwatch.StartNew();
 var doc = new PgsDecoder().DecodeFile(path, maxEvents);
@@ -84,8 +107,129 @@ foreach (var set in doc.DisplaySets)
 }
 sw2.Stop();
 
+if (args.Contains("--mismatch"))
+{
+    // Compares the composited canvas ink against the union of extracted region boxes.
+    // A region narrower than the canvas ink means the extractor lost pixels: either an
+    // object was placed at the wrong origin, or a cluster boundary cut through a glyph.
+    Console.WriteLine();
+    Console.WriteLine("mismatch: canvas ink vs extracted regions");
+
+    int checkedSets = 0, bad = 0;
+
+    foreach (var set in doc.DisplaySets)
+    {
+        if (set.IsEmpty) continue;
+
+        var full = SubtitleCompositor.Render(set, out _);
+        var ink = full.GetContentBounds();
+        if (ink.IsEmpty) continue;
+
+        var crops = RegionExtractor.Extract(set, out _);
+        if (crops.Count == 0) continue;
+
+        checkedSets++;
+
+        int minX = crops.Min(c => c.Region.Bounds.X);
+        int minY = crops.Min(c => c.Region.Bounds.Y);
+        int maxX = crops.Max(c => c.Region.Bounds.Right);
+        int maxY = crops.Max(c => c.Region.Bounds.Bottom);
+        var union = Rect.FromBounds(minX, minY, maxX, maxY);
+
+        bool mismatch = Math.Abs(union.X - ink.X) > 2 || Math.Abs(union.Y - ink.Y) > 2 ||
+                        Math.Abs(union.Width - ink.Width) > 2 || Math.Abs(union.Height - ink.Height) > 2;
+
+        if (!mismatch) continue;
+
+        bad++;
+        if (bad > 15) continue;
+
+        Console.WriteLine($"  pts={set.Pts} ink={ink} regions={union} count={crops.Count}");
+        foreach (var co in set.Composition.Objects)
+        {
+            var dims = set.Objects.TryGetValue(co.ObjectId, out var od) ? $"{od.Width}x{od.Height}" : "(missing)";
+            set.Windows.TryGetValue(co.WindowId, out var win);
+            Console.WriteLine($"     obj {co.ObjectId} {dims} window={co.WindowId} {win} cropped={co.Cropped} crop={co.Crop}");
+        }
+    }
+
+    Console.WriteLine($"mismatch    : {bad}/{checkedSets} sets differ by more than 2 px");
+}
+
+{
+    // Whole-file check for clipped objects. PGS trims an object to its glyph box, so ink on
+    // the last row or column means the bitmap was cut: either the declared size was wrong or
+    // the RLE stream decoded short and the rest of the row stayed transparent.
+    int objects = 0, touching = 0, empty = 0;
+    var samples = new List<string>();
+
+    foreach (var set in doc.DisplaySets)
+    {
+        foreach (var o in set.Objects.Values)
+        {
+            objects++;
+            int minX = int.MaxValue, minY = int.MaxValue, maxX = -1, maxY = -1;
+            for (int y = 0; y < o.Height; y++)
+                for (int x = 0; x < o.Width; x++)
+                {
+                    if (o.Pixels[y * o.Width + x] == 0) continue;
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+
+            if (maxX < 0) { empty++; continue; }
+
+            bool edge = maxX == o.Width - 1 || maxY == o.Height - 1 || minX == 0 || minY == 0;
+            if (!edge) continue;
+
+            touching++;
+            if (samples.Count < 12)
+                samples.Add($"obj {o.ObjectId} {o.Width}x{o.Height} ink={minX},{minY} {maxX - minX + 1}x{maxY - minY + 1} pts={set.Pts}");
+        }
+    }
+
+    Console.WriteLine();
+    Console.WriteLine($"edge check  : {touching}/{objects} objects touch a declared edge, {empty} empty");
+    foreach (var s in samples) Console.WriteLine("  " + s);
+}
+
+if (diagCount > 0)
+{
+    // Compares what the PCS says about each object against the box the extractor produced.
+    // A crop that cuts through a glyph means the box is narrower than the ink, and the only
+    // two candidates are the object placement and the placement-plus-crop-rectangle rule.
+    Console.WriteLine();
+    Console.WriteLine("diag: composition objects vs extracted regions");
+
+    foreach (var set in doc.DisplaySets.Where(s => !s.IsEmpty).Take(diagCount))
+    {
+        var full = SubtitleCompositor.Render(set, out _);
+        var fullInk = full.GetContentBounds();
+        var crops = RegionExtractor.Extract(set, out _);
+
+        Console.WriteLine($"  pts={set.Pts} canvasInk={fullInk} objects={set.Composition.Objects.Count} regions={crops.Count}");
+
+        foreach (var co in set.Composition.Objects)
+        {
+            var hasWindow = set.Windows.TryGetValue(co.WindowId, out var win);
+            var dims = set.Objects.TryGetValue(co.ObjectId, out var od) ? $"{od.Width}x{od.Height}" : "(missing)";
+            var ink = set.Objects.TryGetValue(co.ObjectId, out var od2) ? InkBounds(od2) : "n/a";
+            Console.WriteLine($"     obj {co.ObjectId} {dims} ink={ink} window={co.WindowId} {(hasWindow ? win.ToString() : "(none)")} cropped={co.Cropped} crop={co.Crop}");
+        }
+
+        foreach (var crop in crops)
+        {
+            Console.WriteLine($"     region {crop.Region.RegionIndex} bounds={crop.Region.Bounds} image={crop.Image.Width}x{crop.Image.Height}");
+        }
+    }
+}
+
 int rawRegions = regionsByEvent.Values.Sum(v => v.Count);
 Console.WriteLine($"regions     : {rawRegions} in {regionsByEvent.Count} events, {emptySets} sets without visible text ({sw2.ElapsedMilliseconds} ms)");
+Console.WriteLine($"warnings    : {doc.Warnings.Count}");
+foreach (var w in doc.Warnings.Take(6)) Console.WriteLine("  ! " + w);
 
 // --- fade merging -------------------------------------------------------------
 var merged = EventMerger.Merge(doc.Events, regionsByEvent, out int mergedAway);

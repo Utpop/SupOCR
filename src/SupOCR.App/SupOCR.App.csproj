@@ -6,6 +6,9 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>SupOCR.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Unpackaged WinUI takes the taskbar and window icon from the executable's icon
+         resource, so the .ico has to be compiled in, not just copied next to it. -->
+    <ApplicationIcon>Assets\supocr.ico</ApplicationIcon>
     <UseWinUI>true</UseWinUI>
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsPackageType>None</WindowsPackageType>

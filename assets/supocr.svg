@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"
+     role="img" aria-label="SupOCR">
+  <title>SupOCR</title>
+  <desc>Two stacked subtitle bars over an accent rule: picture in, text out.</desc>
+
+  <!-- Ground: composed OCR pages are #1A1A1A, so the icon belongs to the same family. -->
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="#1B2130"/>
+
+  <!-- A subtitle is stacked bars; that is the whole mark. No label column, no arrow,
+       no three text weights — at 32 px anything more reads as noise. -->
+  <rect x="44" y="68" width="168" height="40" rx="10" fill="#F8FAFC"/>
+  <rect x="44" y="124" width="112" height="40" rx="10" fill="#F8FAFC"/>
+  <rect x="44" y="190" width="168" height="16" rx="8" fill="#5AD1F4"/>
+</svg>

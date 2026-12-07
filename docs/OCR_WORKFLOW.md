@@ -103,6 +103,24 @@ keep the source's internal line offsets (a centred subtitle stays visually centr
 is deliberate: cropping must not reflow text, because reflowing is exactly the kind of
 change that lets a reader merge or split lines wrongly.
 
+## Crop completeness, measured
+
+A screenshot of the review pane showed a subtitle clearly cut off at the right edge, which
+would be the worst kind of defect: the pipeline looks fine and silently feeds a reader a
+hole. It was not a crop defect. `src/SupOCR.Cli` now has two whole-file checks that say so
+with numbers instead of impressions:
+
+| Check | Command | Result on 千惊万险 |
+|---|---|---|
+| extracted region box vs composited canvas ink | `--mismatch` | 0 / 596 sets differ by more than 2 px |
+| decoded object ink touching a declared object edge | default output | 33 / 1126 (encoder padding, ink still inside) |
+| decode warnings | default output | 0 |
+
+The cut-off was the preview pane: the image was sized by `MaxWidth`/`MaxHeight`, which lets
+a wide crop overflow the pane and be clipped by the ScrollViewer. It now sets an explicit
+width and height from the pane's own size, refits on `SizeChanged`, and never enlarges past
+3x. A reviewer sees the whole crop at a readable zoom.
+
 ## Still unverified
 
 - **Empty-slot behaviour.** Whether a reader reports a missing label instead of shifting
