@@ -28,7 +28,8 @@ only evidence that the page format works:
 | page bytes | 228 KB PNG |
 | label coverage | 12 / 12 (100%) |
 | label misreads | 0 — every echoed label matched the printed one |
-| two-line slots on the page | none (all single-line); line-break handling still unverified |
+| two-line slots | 1 real two-line slot on a separate page, read correctly as two lines |
+| label alignment on tall slots | label sits on the first line, not centred between them |
 | text fidelity | all twelve lines transcribed correctly, including `（服气）` parentheses and the `"五进魁"` quotes |
 
 Sample lines as rendered and read:
@@ -58,12 +59,38 @@ inequalities so the overlap cannot come back.
 `labels` maps `#001`.. to `EventId`. The agent must echo the label with each line.
 `supocr_submit_ocr` drops unknown labels and reports them in `rejectedLabels`.
 
+## Second defect found
+
+A page carrying a real two-line slot showed the label centred across the whole slot, so
+it landed between the two lines. Beside `好的` it read as if it belonged to that line;
+beside the longer second line it read as if it belonged to that one. A taller slot is
+twice the height, and centring across it is wrong by construction.
+
+Fixed by centring the label inside **one glyph line** and clamping to the slot:
+
+```csharp
+int slotCentre = Math.Max(0, (sh - o.LabelGlyphSize) / 2);
+int lineCentre = Math.Max(0, (o.GlyphTargetHeight - o.LabelGlyphSize) / 2);
+int labelY = textY + Math.Min(lineCentre, slotCentre);
+```
+
+`LabelPlacementTests` asserts that a single-line and a double-line slot put the label at
+the same height, so the label column reads as a column regardless of slot shape.
+
+## Two-line reading, measured
+
+The same page was read after the fix. The two-line slot was recovered as two lines in the
+right order, and the eleven single-line slots on that page were unaffected. Region crops
+keep the source's internal line offsets (a centred subtitle stays visually centred), which
+is deliberate: cropping must not reflow text, because reflowing is exactly the kind of
+change that lets a reader merge or split lines wrongly.
+
 ## Still unverified
 
-- **Two-line slots.** No page in the sample set produced a slot with a wrapped subtitle,
-  so whether a model preserves the break is untested.
-- **Empty-slot behaviour.** Whether a model reports a missing label instead of shifting
-  the remaining lines up a row. The pipeline rejects unknown labels, so a shift shows up
-  as rejected labels rather than silent corruption, but the failure mode is unmeasured.
+- **Empty-slot behaviour.** Whether a reader reports a missing label instead of shifting
+  the remaining lines up a row. `supocr_submit_ocr` rejects labels that are not on the
+  page and `PartialSubmissionLeavesOtherEventsUnfilled` pins that the untouched events
+  keep their own text, so a skip cannot silently corrupt neighbours — but the observable
+  failure was not triggered against a page with a deliberate gap.
 - **Large-batch degradation.** Only 12 slots were tested; 16 or 20 may read worse.
-- **Cross-model consistency.** One reader was tested, not a range.
+- **Cross-model consistency.** One reader was tested, not a range of models.

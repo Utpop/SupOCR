@@ -229,6 +229,35 @@ public class TaskServiceTests
     }
 
     [Fact]
+    public void PartialSubmissionLeavesOtherEventsUnfilled()
+    {
+        var store = TempStore();
+        store.Save(Doc("t12", ("e1", "a"), ("e2", "b"), ("e3", "c")));
+
+        var service = new TaskService(store);
+
+        // Only one of the three labels came back: a reader that skipped a row.
+        var outcome = service.SubmitPageOcr("t12", 1,
+            new[] { ("#002", "only this one", (string?)null) }, "test", null);
+
+        Assert.Equal(1, outcome.Accepted);
+        Assert.Empty(outcome.Rejected);
+
+        var doc = service.GetTask("t12");
+        var items = service.BuildReviewItems(doc);
+
+        // The skipped rows must surface as missing text, not as shifted or invented text.
+        var e1 = items.Single(i => i.EventId == "e1");
+        var e3 = items.Single(i => i.EventId == "e3");
+        Assert.Equal("a", e1.OcrText);
+        Assert.Equal("c", e3.OcrText);
+        Assert.Equal("only this one", items.Single(i => i.EventId == "e2").OcrText);
+
+        var summary = ReviewSummariser.Summarise(items);
+        Assert.Equal(0, summary.MissingText);
+    }
+
+    [Fact]
     public void AliasCopiesTextToEventsSharingABitmap()
     {
         var store = TempStore();

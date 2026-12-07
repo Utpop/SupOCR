@@ -222,7 +222,14 @@ public static class PageComposer
             Blend(canvas, resized, textX, textY);
 
             var label = $"#{slotNumber:000}";
-            int labelY = textY + Math.Max(0, (sh - o.LabelGlyphSize) / 2);
+
+            // Centre the label inside ONE glyph line, not the whole slot. A two-line slot
+            // is twice as tall, and centring across it drops the label between the lines,
+            // where it reads as belonging to whichever line happens to be beside it.
+            int slotCentre = Math.Max(0, (sh - o.LabelGlyphSize) / 2);
+            int lineCentre = Math.Max(0, (o.GlyphTargetHeight - o.LabelGlyphSize) / 2);
+            int labelY = textY + Math.Min(lineCentre, slotCentre);
+
             DrawLabel(canvas, label, 8, labelY, o.LabelGlyphSize);
 
             int lineY = y + sh + o.PaddingTop + o.PaddingBottom;
