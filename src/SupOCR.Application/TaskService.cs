@@ -469,10 +469,23 @@ public sealed class TaskService
         });
     }
 
+    /// <summary>
+    /// Writes the SRT. With <paramref name="allowUnconfirmed"/> false a row that no human
+    /// has decided on is refused rather than silently exported: the whole review model
+    /// exists so that unreviewed text cannot pass for reviewed text.
+    /// </summary>
     public ExportOutcome ExportSrt(string taskId, string? outputPath = null, bool allowUnconfirmed = true)
     {
         var doc = GetTask(taskId);
         var items = BuildReviewItems(doc);
+
+        if (!allowUnconfirmed)
+        {
+            int pending = items.Count(i => !i.IsConfirmed && !string.IsNullOrWhiteSpace(i.EffectiveText));
+            if (pending > 0)
+                throw new InvalidOperationException(
+                    $"{pending} rows have no human decision; confirm them or export with allowUnconfirmed");
+        }
 
         var lines = new List<FinalLine>();
         int skipped = 0, unconfirmed = 0;
@@ -506,6 +519,81 @@ public sealed class TaskService
         return new ExportOutcome(path, lines.Count, skipped, unconfirmed, issues.Count);
     }
 
+    /// <summary>
+    /// Recomposes a task's pages with a different layout, keeping the text already stored.
+    ///
+    /// Slot count is baked into the page images and cannot be changed in place, but opening
+    /// the SUP again would throw away every OCR row and human decision. Event ids are
+    /// derived from PTS and composition number, so they survive a rebuild; only the page
+    /// numbering changes, which is why the stored page number and label are cleared rather
+    /// than left pointing at a page that no longer exists.
+    /// </summary>
+    public RebuildResult RebuildPages(string taskId, PageLayoutOptions layout)
+    {
+        var before = GetTask(taskId);
+        if (!File.Exists(before.SourcePath))
+            throw new FileNotFoundException($"source SUP is gone: {before.SourcePath}");
+
+        // CreateTask writes a fresh document, which briefly loses the OCR rows. A crash in
+        // that window would discard reviewed text, so the old document stays on disk as a
+        // backup until the restore has landed.
+        var taskFile = Path.Combine(before.WorkDirectory, "task.json");
+        var backup = Path.Combine(before.WorkDirectory, "task.json.before-rebuild");
+        if (File.Exists(taskFile)) File.Copy(taskFile, backup, overwrite: true);
+
+        // Compose into the same task directory: the old page images are rewritten, and any
+        // page file whose hash is unchanged keeps its bytes.
+        var created = CreateTask(before.SourcePath, taskId,
+            new TaskBuildOptions { Layout = layout, WriteRegionImages = before.Events.Any(e => e.CropPath is not null) });
+
+        int kept = 0;
+        _store.Update(taskId, doc =>
+        {
+            var live = doc.Events.Select(e => e.EventId).ToHashSet(StringComparer.Ordinal);
+
+            foreach (var (eventId, ocr) in before.Ocr)
+            {
+                if (!live.Contains(eventId)) continue;
+                doc.Ocr[eventId] = new OcrRecord
+                {
+                    EventId = eventId,
+                    Text = ocr.Text,
+                    // The page this came from no longer exists; recording the old number
+                    // would be a false statement about where the text is.
+                    PageNumber = 0,
+                    Label = string.Empty,
+                    EngineName = ocr.EngineName,
+                    ModelName = ocr.ModelName,
+                    Uncertain = ocr.Uncertain,
+                    CreatedAt = ocr.CreatedAt,
+                };
+                kept++;
+            }
+
+            foreach (var (eventId, suggestion) in before.Suggestions)
+                if (live.Contains(eventId)) doc.Suggestions[eventId] = suggestion;
+
+            foreach (var (eventId, manual) in before.Manual)
+                if (live.Contains(eventId)) doc.Manual[eventId] = manual;
+
+            return true;
+        });
+
+        if (File.Exists(backup)) File.Delete(backup);
+
+        return new RebuildResult(taskId, created.Pages, created.Regions, DescribeLayout(layout), kept);
+    }
+
+    private static string DescribeLayout(PageLayoutOptions layout)
+        => $"{layout.MaxSlots} 槽 / {layout.CanvasWidth}x{layout.CanvasHeight}";
+
+    /// <summary>Removes a task and everything it wrote. Used by the task list, not by review.</summary>
+    public void DeleteTask(string taskId)
+    {
+        if (!_store.Exists(taskId)) throw new InvalidOperationException($"task not found: {taskId}");
+        _store.Delete(taskId);
+    }
+
     public string PreviewSrt(string taskId)
     {
         var doc = GetTask(taskId);
@@ -530,6 +618,8 @@ public sealed class TaskService
         return SrtWriter.Build(lines);
     }
 }
+
+public sealed record RebuildResult(string TaskId, int Pages, int Slots, string LayoutName, int EventsKept);
 
 public sealed record SubmitOutcome(int PageNumber, int Accepted, IReadOnlyList<string> Rejected, int AliasesFilled, int RemainingPages);
 

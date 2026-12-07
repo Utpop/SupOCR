@@ -22,14 +22,21 @@ test host entirely.
 | SRT | timestamp format, sort by time not input order, empty text skipped without consuming a cue number, inverted time, unconfirmed flag, line breaks preserved |
 
 | Page layout | label never overlaps text, label stays inside its column, sequential labels, text origin past the column, duplicate bitmaps share a slot, layout key and page hash change with the settings |
+| Box mapping | ref paired with the following box, a box-less ref cannot shift later lines, a box outside every slot is dropped, inverted boxes normalised, order fallback refuses uneven counts |
+| DeepSeek engine | leading-newline body parsed, multipart shape, `finish_reason=length` marks truncation, 4xx not retried, 5xx retried then reported |
+| Proofreading prompt | no-change token, unchanged text dropped, unknown id dropped, escaped line break, fenced output, prompt carries ids |
+| OCR runner | engine receives slot geometry, a task without geometry sends no slots |
+| Export gate | strict export refuses unreviewed rows, strict export succeeds after confirming, permissive export still writes, delete removes the tree |
+| Rebuild | refuses without a source file, a fresh document loses stored text until restored |
 
-54 tests, all green.
+94 tests, all green.
 
 ## Not covered yet
 
 - Full-file decode assertions (event counts per sample) — currently measured by the CLI,
   not asserted, and the sample media is not in the repository.
-- MCP tool behaviour. Verified by scripted JSON-RPC runs; no automated test.
+- MCP tool behaviour. Verified by `tools/e2e_mcp.py`, which drives 14 tools over stdio and
+  asserts the observable results; it is a script, not part of `dotnet run` on the tests.
 - Real agent OCR accuracy: page size, glyph height and label coverage have not been
   measured against a live vision model yet.
 - Direct API OCR and proofreading paths do not exist.

@@ -249,6 +249,11 @@ public sealed partial class MainWindow : Window
         // finished task invites a second bill for text that is already there.
         AutoButton.IsEnabled = _task.PendingPages > 0;
 
+        // Proofreading needs text that already exists; on a task with no OCR there is
+        // nothing to send and a run would cost a request for an empty prompt.
+        ProofreadButton.IsEnabled = _task.Ocr.Count > 0;
+        RebuildButton.IsEnabled = true;
+
         ApplyFilter();
         UpdateFooter();
 
@@ -524,6 +529,17 @@ public sealed partial class MainWindow : Window
         modeBox.Items.Add("文档 OCR（按页计费，页面 40 槽）");
         modeBox.Items.Add("聊天视觉模型（按 token 计费，页面 12 槽）");
 
+        // A chat channel needs a model name, and hard-coding one would send every user to a
+        // model they may not have. The document endpoint has no model to choose, so the
+        // field is only used by the second mode.
+        var modelBox = new TextBox
+        {
+            Header = "模型名（仅聊天视觉模型通道使用）",
+            PlaceholderText = "例如 gpt-4o-mini",
+            IsEnabled = false,
+        };
+        modeBox.SelectionChanged += (_, _) => modelBox.IsEnabled = modeBox.SelectedIndex == 1;
+
         var limitBox = new NumberBox
         {
             Header = "最多处理页数（0 表示不限制）",
@@ -534,6 +550,7 @@ public sealed partial class MainWindow : Window
 
         var panel = new StackPanel { Spacing = 10, Width = 460 };
         panel.Children.Add(modeBox);
+        panel.Children.Add(modelBox);
         panel.Children.Add(endpointBox);
         panel.Children.Add(keyBox);
         panel.Children.Add(limitBox);
@@ -568,6 +585,14 @@ public sealed partial class MainWindow : Window
         bool documentMode = modeBox.SelectedIndex == 0;
         var endpoint = (endpointBox.Text ?? string.Empty).Trim();
 
+        var model = (modelBox.Text ?? string.Empty).Trim();
+
+        if (!documentMode && model.Length == 0)
+        {
+            StatusText.Text = "聊天视觉模型通道需要模型名，未发起任何请求";
+            return;
+        }
+
         SupOCR.Ocr.IOcrEngine engine = documentMode
             ? new SupOCR.Ocr.DeepSeekOcrEngine(new SupOCR.Ocr.DeepSeekOcrOptions
             {
@@ -577,7 +602,7 @@ public sealed partial class MainWindow : Window
             : new SupOCR.Ocr.OpenAiCompatibleOcrEngine(new SupOCR.Ocr.OcrEngineOptions
             {
                 Endpoint = endpoint,
-                Model = "vision",
+                Model = model,
                 ApiKey = apiKey,
             });
 
@@ -624,31 +649,278 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Exports through a save picker.
+    ///
+    /// The previous version wrote beside the source SUP, which is usually a read-only
+    /// media folder, so a working export could fail purely on permissions. It also gave no
+    /// choice about unreviewed rows. Both are now explicit: the destination is chosen, and
+    /// "only confirmed" is offered before anything is written.
+    /// </summary>
+    /// <summary>
+    /// Rebuilds the task's pages with a different page mode.
+    ///
+    /// Slot count is baked into the page images, so it cannot be changed in place: a task
+    /// composed for a chat model holds 12 slots per page and a per-page OCR endpoint reads
+    /// 40. Without this the only way out of a wrong choice is to open the SUP again, which
+    /// also throws away every OCR row already stored. Rebuilding keeps the task id and the
+    /// existing text; only page images and page ownership are replaced.
+    /// </summary>
+    private async void OnRebuildClick(object sender, RoutedEventArgs e)
+    {
+        if (_task is null) return;
+
+        var modeBox = new ComboBox
+        {
+            Header = "页模式",
+            SelectedIndex = RequireDocumentMode ? 0 : 1,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        modeBox.Items.Add("文档 OCR（40 槽 / 3280 px，按页计费通道）");
+        modeBox.Items.Add("Agent（12 槽 / 1280 px，聊天视觉通道）");
+
+        var warn = new TextBlock
+        {
+            Text = "重建会重新生成全部页面图片，已存储的 OCR 文本和人工决定都保留。"
+                 + "已经识别过的页面会回到待处理状态，需要再次识别才会写入文本。",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            Opacity = 0.7,
+        };
+
+        var panel = new StackPanel { Spacing = 10, Width = 460 };
+        panel.Children.Add(modeBox);
+        panel.Children.Add(warn);
+
+        var dialog = new ContentDialog
+        {
+            Title = "重建页面",
+            Content = panel,
+            PrimaryButtonText = "重建",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var layout = modeBox.SelectedIndex == 0
+            ? SupOCR.Rendering.PageLayoutPresets.DocumentOcr
+            : SupOCR.Rendering.PageLayoutPresets.Agent;
+
+        SetBusy(true, "正在重建页面…");
+        var source = _task.SourcePath;
+        var taskId = _task.TaskId;
+
+        try
+        {
+            var result = await Task.Run(() => _service.RebuildPages(taskId, layout));
+            LoadTask(taskId);
+            SetBusy(false, $"已重建：{result.Pages} 页 / {result.Slots} 槽（{result.LayoutName}）");
+        }
+        catch (Exception ex)
+        {
+            SetBusy(false, "重建失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// True when the current pages hold more than the agent mode's 12 slots, which is the
+    /// only signal the task itself carries about which channel it was composed for.
+    /// </summary>
+    private bool RequireDocumentMode =>
+        _task is not null && _task.Pages.Count > 0 &&
+        _task.Pages.Max(p => p.Slots.Count) > SupOCR.Rendering.PageLayoutPresets.Agent.MaxSlots;
+
+    /// <summary>
+    /// Runs text-only proofreading over the OCR text that already exists.
+    ///
+    /// No page image is sent: the picture has already been read, and re-sending it would
+    /// cost far more than the correction is worth. The result is a set of proposals, so a
+    /// wrong suggestion is a rejected row rather than a corrupted subtitle.
+    /// </summary>
+    private async void OnProofreadClick(object sender, RoutedEventArgs e)
+    {
+        if (_task is null) return;
+
+        int candidate = _task.Ocr.Count - _task.Manual.Count;
+        if (candidate <= 0)
+        {
+            StatusText.Text = "没有可校对的 OCR 文本";
+            return;
+        }
+
+        var endpointBox = new TextBox
+        {
+            Header = "接口地址",
+            PlaceholderText = "https://api.example.com/v1/chat/completions",
+        };
+
+        var modelBox = new TextBox
+        {
+            Header = "模型名",
+            PlaceholderText = "例如 deepseek-chat",
+        };
+
+        var keyBox = new PasswordBox
+        {
+            Header = "API 密钥",
+            PlaceholderText = "Bearer token",
+        };
+
+        var batchBox = new NumberBox
+        {
+            Header = "每次请求行数",
+            Value = 60,
+            Minimum = 1,
+            Maximum = 200,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+        };
+
+        var panel = new StackPanel { Spacing = 10, Width = 460 };
+        panel.Children.Add(endpointBox);
+        panel.Children.Add(modelBox);
+        panel.Children.Add(keyBox);
+        panel.Children.Add(batchBox);
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"将把 {candidate} 条 OCR 文本分批送校对。产出的是「建议」，"
+                 + "不会覆盖 OCR 原文，也不会替你确认；每条都要你接受或拒绝。",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            Opacity = 0.7,
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = "AI 校对（Direct API）",
+            Content = panel,
+            PrimaryButtonText = "开始",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var endpoint = (endpointBox.Text ?? string.Empty).Trim();
+        var model = (modelBox.Text ?? string.Empty).Trim();
+        var apiKey = (keyBox.Password ?? string.Empty).Trim();
+
+        if (endpoint.Length == 0 || model.Length == 0)
+        {
+            StatusText.Text = "校对需要接口地址和模型名，未发起任何请求";
+            return;
+        }
+
+        int batch = double.IsNaN(batchBox.Value) || batchBox.Value < 1 ? 60 : (int)batchBox.Value;
+
+        var engine = new SupOCR.Ocr.OpenAiCompatibleProofreadingEngine(
+            new SupOCR.Ocr.ProofreadEngineOptions
+            {
+                Endpoint = endpoint,
+                Model = model,
+                ApiKey = apiKey.Length == 0 ? null : apiKey,
+                BatchSize = batch,
+            });
+
+        SetBusy(true, "正在校对…");
+        ProofreadButton.IsEnabled = false;
+
+        try
+        {
+            var runner = new ProofreadRunner(_service, engine);
+            var result = await Task.Run(() => runner.RunAsync(_task.TaskId, null, CancellationToken.None));
+
+            string summary = $"校对完成：{result.RequestsSent} 次请求，{result.ProposalsStored} 条建议";
+            if (result.Failures > 0) summary += $"，失败 {result.Failures} 批";
+
+            LoadTask(_task.TaskId);
+            SetBusy(false, summary);
+
+            if (result.Messages.Count > 0)
+            {
+                await new ContentDialog
+                {
+                    Title = "校对报告",
+                    Content = new TextBlock
+                    {
+                        Text = string.Join("\n", result.Messages.Take(8)),
+                        TextWrapping = TextWrapping.Wrap,
+                        IsTextSelectionEnabled = true,
+                    },
+                    CloseButtonText = "知道了",
+                    XamlRoot = Content.XamlRoot,
+                }.ShowAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            SetBusy(false, "校对失败：" + ex.Message);
+        }
+        finally
+        {
+            ProofreadButton.IsEnabled = _task is not null && _task.Ocr.Count > 0;
+        }
+    }
+
     private async void OnExportClick(object sender, RoutedEventArgs e)
     {
         if (_task is null) return;
 
         var summary = ReviewSummariser.Summarise(_allItems);
+        bool hasUnreviewed = summary.Pending > 0 || summary.MissingText > 0;
 
-        if (summary.Pending > 0 || summary.MissingText > 0)
+        var picker = new Windows.Storage.Pickers.FileSavePicker();
+        picker.SuggestedFileName = Path.GetFileNameWithoutExtension(_task.SourcePath);
+        picker.FileTypeChoices.Add("SubRip 字幕", new List<string> { ".srt" });
+
+        var defaultDir = Path.GetDirectoryName(_task.SourcePath);
+        if (defaultDir is not null && Directory.Exists(defaultDir))
+            picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.DocumentsLibrary;
+
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+
+        var file = await picker.PickSaveFileAsync();
+        if (file is null) return;
+
+        if (hasUnreviewed)
         {
             var warn = new ContentDialog
             {
                 Title = "仍有未完成项",
-                Content = "还有 " + summary.Pending + " 条未确认、" + summary.MissingText + " 条缺少文本。\n"
-                        + "导出会写入已确认的文本，未确认的条目按 OCR 原文输出。",
-                PrimaryButtonText = "仍然导出",
+                Content = "还有 " + summary.Pending + " 条未确认、" + summary.MissingText + " 条缺少文本。\n\n"
+                        + "「只导出已确认」会跳过这些条目，产出的 SRT 里每一行都经过人工确认。\n"
+                        + "「包含 OCR 原文」会把未确认的行按 OCR 文本写进去。",
+                PrimaryButtonText = "只导出已确认",
+                SecondaryButtonText = "包含 OCR 原文",
                 CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Primary,
                 XamlRoot = Content.XamlRoot,
             };
 
-            if (await warn.ShowAsync() != ContentDialogResult.Primary) return;
+            var choice = await warn.ShowAsync();
+            if (choice == ContentDialogResult.None) return;
+
+            bool allowUnconfirmed = choice == ContentDialogResult.Secondary;
+
+            try
+            {
+                var outcome = _service.ExportSrt(_task.TaskId, file.Path, allowUnconfirmed);
+                SetBusy(false, $"已导出 {outcome.Cues} 条（跳过 {outcome.Skipped} 条无文本）→ {outcome.Path}");
+            }
+            catch (Exception ex)
+            {
+                SetBusy(false, "导出失败：" + ex.Message);
+            }
+            return;
         }
 
         try
         {
-            var outcome = _service.ExportSrt(_task.TaskId);
-            SetBusy(false, "已导出 " + outcome.Cues + " 条 → " + outcome.Path);
+            var outcome = _service.ExportSrt(_task.TaskId, file.Path, allowUnconfirmed: true);
+            SetBusy(false, $"已导出 {outcome.Cues} 条 → {outcome.Path}");
         }
         catch (Exception ex)
         {

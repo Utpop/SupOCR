@@ -57,6 +57,13 @@ public sealed class SupServer
                 "List tasks with page and review progress.",
                 Schema()),
 
+            Tool("supocr_rebuild_pages",
+                "Recompose a task's pages with a different page size. Keeps stored OCR text, " +
+                "proposals and human decisions; re-parks the pages as pending because the old " +
+                "page numbers no longer exist.",
+                Schema(("taskId", "string", "Task id", true),
+                       ("pageMode", "string", "agent | document, default document", false))),
+
             Tool("supocr_get_page",
                 "Return ONE composed page image plus its label to EventId table. " +
                 "Omit pageNumber to lease the next pending page.",
@@ -149,10 +156,17 @@ public sealed class SupServer
                        ("maxEvents", "integer", "Stop after this many lines, default 5000", false))),
 
             Tool("supocr_export_srt",
-                "Write an SRT from confirmed text and original timestamps.",
+                "Write an SRT from confirmed text and original timestamps. " +
+                "allowUnconfirmed=false refuses to write while any row still lacks a human " +
+                "decision, which is the only way to guarantee the file contains reviewed text.",
                 Schema(("taskId", "string", "Task id", true),
                        ("outputPath", "string", "Explicit .srt path", false),
-                       ("preview", "boolean", "Return the SRT text instead of writing", false)))
+                       ("preview", "boolean", "Return the SRT text instead of writing", false),
+                       ("allowUnconfirmed", "boolean", "Default true; false refuses unreviewed rows", false))),
+
+            Tool("supocr_delete_task",
+                "Remove a task directory, including its composed pages and region crops.",
+                Schema(("taskId", "string", "Task id", true)))
         )
     });
 
@@ -196,6 +210,7 @@ public sealed class SupServer
                 "supocr_inspect_sup" => Inspect(args),
                 "supocr_create_task" => CreateTask(args),
                 "supocr_list_tasks" => ListTasks(),
+                "supocr_rebuild_pages" => RebuildPages(args),
                 "supocr_get_page" => GetPage(args),
                 "supocr_submit_ocr" => SubmitOcr(args),
                 "supocr_get_review_items" => GetReviewItems(args),
@@ -205,6 +220,7 @@ public sealed class SupServer
                 "supocr_run_direct_api" => RunDirectApi(id, args),
                 "supocr_run_direct_proofreading" => RunDirectProofreading(id, args),
                 "supocr_export_srt" => ExportSrt(args),
+                "supocr_delete_task" => DeleteTask(args),
                 _ => JsonRpcChannel.Error(id, -32601, $"unknown tool: {name}"),
             };
         }
@@ -296,6 +312,30 @@ public sealed class SupServer
             });
         }
         return Text(rows);
+    }
+
+    private JsonObject RebuildPages(JsonObject args)
+    {
+        var taskId = RequireString(args, "taskId");
+        var pageMode = ArgString(args, "pageMode") ?? "document";
+
+        if (pageMode is not ("agent" or "document"))
+            throw new InvalidOperationException($"unknown pageMode: {pageMode}; use agent or document");
+
+        var layout = pageMode == "document"
+            ? SupOCR.Rendering.PageLayoutPresets.DocumentOcr
+            : SupOCR.Rendering.PageLayoutPresets.Agent;
+
+        var result = _service.RebuildPages(taskId, layout);
+
+        return Text(new JsonObject
+        {
+            ["taskId"] = result.TaskId,
+            ["pages"] = result.Pages,
+            ["slots"] = result.Slots,
+            ["layout"] = result.LayoutName,
+            ["eventsKept"] = result.EventsKept,
+        });
     }
 
     private JsonObject GetPage(JsonObject args)
@@ -644,7 +684,8 @@ public sealed class SupServer
             return Text(new JsonObject { ["srt"] = _service.PreviewSrt(taskId) });
         }
 
-        var outcome = _service.ExportSrt(taskId, ArgString(args, "outputPath"));
+        bool allowUnconfirmed = args["allowUnconfirmed"]?.GetValue<bool>() ?? true;
+        var outcome = _service.ExportSrt(taskId, ArgString(args, "outputPath"), allowUnconfirmed);
 
         return Text(new JsonObject
         {
@@ -654,6 +695,13 @@ public sealed class SupServer
             ["unconfirmed"] = outcome.Unconfirmed,
             ["issues"] = outcome.Issues,
         });
+    }
+
+    private JsonObject DeleteTask(JsonObject args)
+    {
+        var taskId = RequireString(args, "taskId");
+        _service.DeleteTask(taskId);
+        return Text(new JsonObject { ["taskId"] = taskId, ["deleted"] = true });
     }
 
     private static string RequirePath(JsonObject args, string key)

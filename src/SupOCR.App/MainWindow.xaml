@@ -24,6 +24,8 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Button x:Name="OpenButton" Click="OnOpenClick" Content="打开 SUP" Grid.Column="0">
                 <Button.KeyboardAccelerators>
@@ -47,7 +49,10 @@
                 </Button.KeyboardAccelerators>
             </Button>
             <Button x:Name="AutoButton" Click="OnAutoOcrClick" Content="自动识别" Grid.Column="7" IsEnabled="False" />
-            <Button x:Name="ExportButton" Click="OnExportClick" Content="导出 SRT" Grid.Column="8" IsEnabled="False">
+            <Button x:Name="ProofreadButton" Click="OnProofreadClick" Content="AI 校对" Grid.Column="8" IsEnabled="False" />
+            <Button x:Name="RebuildButton" Click="OnRebuildClick" Content="重建页面" Grid.Column="9" IsEnabled="False"
+                    ToolTipService.ToolTip="用另一种页模式重新生成页面（页模式决定每页槽数，不能就地更改）" />
+            <Button x:Name="ExportButton" Click="OnExportClick" Content="导出 SRT" Grid.Column="10" IsEnabled="False">
                 <Button.KeyboardAccelerators>
                     <KeyboardAccelerator Modifiers="Control" Key="E" />
                 </Button.KeyboardAccelerators>

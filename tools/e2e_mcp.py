@@ -98,6 +98,42 @@ exp = tool("supocr_export_srt", {"taskId": task_id, "outputPath": out_srt})
 print("export:", json.dumps(exp, ensure_ascii=False))
 print("srt file head:", open(out_srt, encoding="utf-8").read().splitlines()[:8])
 
+
+# --- rebuild: 40-slot task -> agent mode, text must survive -------------------
+before = tool("supocr_get_status", {"taskId": task_id})
+print("before rebuild:", json.dumps({k: before[k] for k in ("pages", "ocrResults", "confirmed", "manualDecisions")}, ensure_ascii=False))
+
+rb = tool("supocr_rebuild_pages", {"taskId": task_id, "pageMode": "agent"})
+print("rebuild:", json.dumps(rb, ensure_ascii=False))
+
+after = tool("supocr_get_status", {"taskId": task_id})
+print("after rebuild:", json.dumps({k: after[k] for k in ("pages", "ocrResults", "confirmed", "manualDecisions", "pendingPages")}, ensure_ascii=False))
+
+page2 = tool("supocr_get_page", {"taskId": task_id})
+meta2 = page2[0] if isinstance(page2, list) else page2
+print("rebuilt page:", meta2["pageNumber"], meta2["width"], "x", meta2["height"], "labels", len(meta2["labels"]))
+
+# --- delete ---------------------------------------------------------------
+print("delete:", json.dumps(tool("supocr_delete_task", {"taskId": "no-such-task"}), ensure_ascii=False))
+print("tasks after:", json.dumps(tool("supocr_list_tasks", {}), ensure_ascii=False)[:200])
+
+# --- strict export refuses unreviewed rows --------------------------------
+created2 = tool("supocr_create_task", {"path": sample, "taskId": "e2e-strict", "pageMode": "document"})
+page3 = tool("supocr_get_page", {"taskId": created2["taskId"]})
+meta3 = page3[0] if isinstance(page3, list) else page3
+rows3 = [{"label": k, "text": "严格测试 " + k} for k in meta3["labels"]]
+tool("supocr_submit_ocr", {"taskId": created2["taskId"], "pageNumber": meta3["pageNumber"], "results": rows3})
+
+strict = tool("supocr_export_srt", {"taskId": created2["taskId"],
+    "outputPath": os.path.join(DATA, "strict.srt"), "allowUnconfirmed": False})
+print("strict export:", json.dumps(strict, ensure_ascii=False))
+
+loose = tool("supocr_export_srt", {"taskId": created2["taskId"],
+    "outputPath": os.path.join(DATA, "loose.srt"), "allowUnconfirmed": True})
+print("loose export:", json.dumps(loose, ensure_ascii=False))
+
+print("delete ok:", json.dumps(tool("supocr_delete_task", {"taskId": created2["taskId"]}), ensure_ascii=False))
+
 print("tasks:", json.dumps(tool("supocr_list_tasks", {}), ensure_ascii=False)[:500])
 
 proc.stdin.close()
