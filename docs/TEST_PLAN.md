@@ -46,8 +46,9 @@ test host entirely.
 | Page budget | a window larger than the budget processes exactly the budget, repeated capped runs drain every page exactly once |
 | Recovery | a missing image is listed rather than discovered per page, a damaged page stays available, an expired lease can be taken again, a deleted task disappears from every listing |
 | Rebuild failure | a rebuild without a source fails before touching anything, and a failed rebuild leaves no snapshot behind |
+| Transport | a garbage frame gets -32700, a batch array gets -32600, blank lines are skipped, reading continues after a bad frame, closed input ends the session |
 
-179 tests, all green.
+185 tests, all green.
 
 ## Not covered yet
 

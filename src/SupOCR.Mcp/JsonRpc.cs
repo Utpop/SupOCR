@@ -18,6 +18,16 @@ public sealed class JsonRpcChannel
         _output = output;
     }
 
+    /// <summary>True when the returned object is a frame the server must answer and not act on.</summary>
+    public static bool IsProtocolError(JsonObject frame) => frame.ContainsKey("error") && !frame.ContainsKey("method");
+
+    private static JsonObject ProtocolError(int code, string message) => new()
+    {
+        ["jsonrpc"] = "2.0",
+        ["id"] = null,
+        ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
+    };
+
     public async Task<JsonObject?> ReadAsync(CancellationToken ct)
     {
         var reader = _reader;
@@ -27,16 +37,25 @@ public sealed class JsonRpcChannel
             if (line is null) return null;
             if (string.IsNullOrWhiteSpace(line)) continue;
 
+            JsonNode? node;
+
             try
             {
-                var node = JsonNode.Parse(line);
-                if (node is JsonObject obj) return obj;
+                node = JsonNode.Parse(line);
             }
             catch (JsonException)
             {
-                // Malformed frame: answer with a parse error rather than dying.
-                return new JsonObject { ["jsonrpc"] = "2.0", ["id"] = null, ["error"] = new JsonObject { ["code"] = -32700, ["message"] = "parse error" } };
+                // Not JSON at all: JSON-RPC -32700. Silence leaves the host unable to tell a
+                // parse failure from a hung server.
+                return ProtocolError(-32700, "parse error: a frame must be a single JSON object");
             }
+
+            if (node is JsonObject obj) return obj;
+
+            // JSON, but not a request: -32600. A batch array is legal JSON-RPC, which this
+            // server does not implement, so saying so is more useful than "parse error".
+            return ProtocolError(-32600,
+                node is JsonArray ? "batch requests are not supported" : "a frame must be a JSON object");
         }
         return null;
     }

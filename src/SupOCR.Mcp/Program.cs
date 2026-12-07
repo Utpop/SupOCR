@@ -36,6 +36,14 @@ while (!cts.IsCancellationRequested)
 
     if (frame is null) break;
 
+    // A frame the reader could not parse comes back as a ready-made error; send it and carry
+    // on rather than dropping it.
+    if (JsonRpcChannel.IsProtocolError(frame))
+    {
+        channel.Write(frame);
+        continue;
+    }
+
     var idNode = frame["id"];
     var method = frame["method"]?.GetValue<string>();
     if (method is null) continue;   // this server is request-driven; client responses are ignored
