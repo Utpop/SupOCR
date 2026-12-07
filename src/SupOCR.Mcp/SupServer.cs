@@ -45,9 +45,13 @@ public sealed class SupServer
                        ("maxEvents", "integer", "Optional cap on parsed events", false))),
 
             Tool("supocr_create_task",
-                "Parse a SUP/PGS file, split subtitle regions, merge fade frames and compose labelled OCR pages.",
+                "Parse a SUP/PGS file, split subtitle regions, merge fade frames and compose labelled OCR pages. " +
+                "pageMode decides how many slots share one page: agent (12, for a chat model that must echo " +
+                "labels) or document (40, for a per-page billed OCR endpoint). The choice is baked into the " +
+                "page images, so it must match the channel that will read them.",
                 Schema(("path", "string", "Absolute path to the .sup file", true),
-                       ("taskId", "string", "Optional explicit task id", false))),
+                       ("taskId", "string", "Optional explicit task id", false),
+                       ("pageMode", "string", "agent | document, default agent", false))),
 
             Tool("supocr_list_tasks",
                 "List tasks with page and review progress.",
@@ -122,14 +126,27 @@ public sealed class SupServer
 
             Tool("supocr_run_direct_api",
                 "Run the direct OCR API over pending pages instead of waiting for an agent. " +
-                "Needs an endpoint and model; without them the call is refused rather than " +
-                "silently doing nothing.",
+                "provider=deepseek uses the document OCR endpoint (multipart upload, boxes, billed " +
+                "per page); provider=openai uses a chat-completions vision model that must echo the " +
+                "printed labels. Neither runs without credentials, and nothing is called silently.",
                 Schema(("taskId", "string", "Task id", true),
-                       ("endpoint", "string", "Chat completions URL", false),
-                       ("model", "string", "Model name", false),
+                       ("provider", "string", "deepseek | openai, default openai", false),
+                       ("endpoint", "string", "Override the provider's URL", false),
+                       ("model", "string", "Model name (openai provider)", false),
                        ("apiKey", "string", "Bearer token", false),
                        ("limitPages", "integer", "Stop after this many pages", false),
                        ("concurrency", "integer", "Pages in flight, default 2", false))),
+
+            Tool("supocr_run_direct_proofreading",
+                "Send stored OCR text to a chat model and record its corrections as proposals. " +
+                "Proposals never overwrite OCR text or a human decision; a reviewer accepts or " +
+                "rejects each one. Text only, no images, batched to keep the bill down.",
+                Schema(("taskId", "string", "Task id", true),
+                       ("endpoint", "string", "Chat completions URL", true),
+                       ("model", "string", "Model name", true),
+                       ("apiKey", "string", "Bearer token", false),
+                       ("batchSize", "integer", "Lines per request, default 60", false),
+                       ("maxEvents", "integer", "Stop after this many lines, default 5000", false))),
 
             Tool("supocr_export_srt",
                 "Write an SRT from confirmed text and original timestamps.",
@@ -186,6 +203,7 @@ public sealed class SupServer
                 "supocr_update_subtitle" => UpdateSubtitle(args),
                 "supocr_get_status" => GetStatus(args),
                 "supocr_run_direct_api" => RunDirectApi(id, args),
+                "supocr_run_direct_proofreading" => RunDirectProofreading(id, args),
                 "supocr_export_srt" => ExportSrt(args),
                 _ => JsonRpcChannel.Error(id, -32601, $"unknown tool: {name}"),
             };
@@ -236,8 +254,16 @@ public sealed class SupServer
     {
         var path = RequirePath(args, "path");
         var taskId = ArgString(args, "taskId");
+        var pageMode = ArgString(args, "pageMode") ?? "agent";
 
-        var result = _service.CreateTask(path, taskId);
+        if (pageMode is not ("agent" or "document"))
+            throw new InvalidOperationException($"unknown pageMode: {pageMode}; use agent or document");
+
+        var layout = pageMode == "document"
+            ? SupOCR.Rendering.PageLayoutPresets.DocumentOcr
+            : SupOCR.Rendering.PageLayoutPresets.Agent;
+
+        var result = _service.CreateTask(path, taskId, new TaskBuildOptions { Layout = layout });
 
         return Text(new JsonObject
         {
@@ -490,21 +516,58 @@ public sealed class SupServer
     private JsonObject RunDirectApi(JsonNode? id, JsonObject args)
     {
         var taskId = RequireString(args, "taskId");
+        var provider = ArgString(args, "provider") ?? "openai";
         var endpoint = ArgString(args, "endpoint");
         var model = ArgString(args, "model");
+        var apiKey = ArgString(args, "apiKey");
 
-        if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(model))
+        if (string.IsNullOrWhiteSpace(apiKey))
         {
             return JsonRpcChannel.Error(id, -32003,
-                "direct API needs both endpoint and model; nothing was called");
+                "direct API needs an apiKey; nothing was called");
         }
 
-        var engine = new SupOCR.Ocr.OpenAiCompatibleOcrEngine(new SupOCR.Ocr.OcrEngineOptions
+        SupOCR.Ocr.IOcrEngine engine;
+
+        if (string.Equals(provider, "deepseek", StringComparison.OrdinalIgnoreCase))
         {
-            Endpoint = endpoint,
-            Model = model,
-            ApiKey = ArgString(args, "apiKey"),
-        });
+            // The document endpoint reads a whole page and answers with boxes; there is no
+            // model name to choose, only a purpose.
+            engine = new SupOCR.Ocr.DeepSeekOcrEngine(new SupOCR.Ocr.DeepSeekOcrOptions
+            {
+                ApiKey = apiKey,
+                Endpoint = string.IsNullOrWhiteSpace(endpoint)
+                    ? "https://api.deepseek.com/v1/tools/ocr"
+                    : endpoint,
+                Purpose = string.IsNullOrWhiteSpace(model) ? "rich_layout_recognition" : model,
+            });
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(model))
+            {
+                return JsonRpcChannel.Error(id, -32003,
+                    "the openai provider needs both endpoint and model; nothing was called");
+            }
+
+            engine = new SupOCR.Ocr.OpenAiCompatibleOcrEngine(new SupOCR.Ocr.OcrEngineOptions
+            {
+                Endpoint = endpoint,
+                Model = model,
+                ApiKey = apiKey,
+            });
+        }
+
+        // A page composed for one channel is the wrong shape for the other: 40 slots on a
+        // chat model's page invites skipped labels, and 12 slots on a per-page endpoint
+        // costs three times as much. Warn instead of silently burning money or accuracy.
+        var task = _service.GetTask(taskId);
+        int expected = engine.PreferredSlotsPerPage;
+        int actual = task.Pages.Count == 0 ? 0 : (int)Math.Round(task.Pages.Average(p => p.Slots.Count));
+        string? layoutWarning = actual > 0 && Math.Abs(actual - expected) > expected / 2.0
+            ? $"task pages hold ~{actual} slots but {engine.Name} reads {expected} per page; " +
+              "recreate the task with pageMode=" + (expected >= 24 ? "document" : "agent")
+            : null;
 
         var runner = new OcrRunner(_service, engine);
         var options = new OcrRunOptions
@@ -523,7 +586,51 @@ public sealed class SupServer
             ["eventsFilled"] = result.EventsFilled,
             ["eventsEmpty"] = result.EventsEmpty,
             ["pagesFailed"] = result.PagesFailed,
+            ["engine"] = engine.Name,
+            ["layoutWarning"] = layoutWarning,
             ["failures"] = new JsonArray(result.Failures.Select(f => (JsonNode)f!).ToArray()),
+        });
+    }
+
+    private JsonObject RunDirectProofreading(JsonNode? id, JsonObject args)
+    {
+        var taskId = RequireString(args, "taskId");
+        var endpoint = ArgString(args, "endpoint");
+        var model = ArgString(args, "model");
+
+        if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(model))
+        {
+            return JsonRpcChannel.Error(id, -32003,
+                "proofreading needs both endpoint and model; nothing was called");
+        }
+
+        var engine = new SupOCR.Ocr.OpenAiCompatibleProofreadingEngine(
+            new SupOCR.Ocr.ProofreadEngineOptions
+            {
+                Endpoint = endpoint,
+                Model = model,
+                ApiKey = ArgString(args, "apiKey"),
+                BatchSize = ArgInt(args, "batchSize", 60),
+            });
+
+        var runner = new ProofreadRunner(_service, engine);
+        var options = new ProofreadRunOptions
+        {
+            MaxEvents = ArgInt(args, "maxEvents", 5000),
+        };
+
+        var result = runner.RunAsync(taskId, options, CancellationToken.None)
+            .GetAwaiter().GetResult();
+
+        return Text(new JsonObject
+        {
+            ["taskId"] = taskId,
+            ["engine"] = engine.Name,
+            ["eventsConsidered"] = result.EventsConsidered,
+            ["requestsSent"] = result.RequestsSent,
+            ["proposalsStored"] = result.ProposalsStored,
+            ["failures"] = result.Failures,
+            ["messages"] = new JsonArray(result.Messages.Select(m => (JsonNode)m!).ToArray()),
         });
     }
 

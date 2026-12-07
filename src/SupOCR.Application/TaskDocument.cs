@@ -16,6 +16,16 @@ public sealed class PageSlot
     public required string EventId { get; init; }
     public required int RegionIndex { get; init; }
     public required string ImageHash { get; init; }
+
+    /// <summary>
+    /// Vertical extent of this slot's text on the page, in page pixels.
+    ///
+    /// A layout-aware engine answers with boxes instead of echoing labels, and a box is
+    /// only usable if we know where the page's slots were. Zero means the geometry was
+    /// never recorded, which is how a task written by an older build looks.
+    /// </summary>
+    public int TopPx { get; init; }
+    public int BottomPx { get; init; }
 }
 
 public sealed class PageRecord

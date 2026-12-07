@@ -8,7 +8,7 @@ using SupOCR.Subtitles;
 namespace SupOCR.Application;
 
 /// <summary>Options that shape a new task. Part of the page cache identity.</summary>
-public sealed record TaskCreationOptions
+public sealed record TaskBuildOptions
 {
     /// <summary>
     /// Page geometry. Defaults to the agent preset because that is the channel the app
@@ -50,9 +50,9 @@ public sealed class TaskService
         return Convert.ToHexString(hash)[..12].ToLowerInvariant();
     }
 
-    public TaskCreationResult CreateTask(string supPath, string? taskId = null, TaskCreationOptions? options = null)
+    public TaskCreationResult CreateTask(string supPath, string? taskId = null, TaskBuildOptions? options = null)
     {
-        options ??= new TaskCreationOptions();
+        options ??= new TaskBuildOptions();
         var full = Path.GetFullPath(supPath);
         if (!File.Exists(full)) throw new FileNotFoundException($"not found: {full}", full);
         if (!full.EndsWith(".sup", StringComparison.OrdinalIgnoreCase))
@@ -168,6 +168,8 @@ public sealed class TaskService
                     EventId = s.EventId,
                     RegionIndex = s.RegionIndex,
                     ImageHash = s.ImageHash,
+                    TopPx = s.TextRect.Y,
+                    BottomPx = s.TextRect.Bottom,
                 }).ToList(),
             }).ToList(),
             Events = eventRecords,

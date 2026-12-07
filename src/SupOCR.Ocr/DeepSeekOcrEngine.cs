@@ -157,10 +157,20 @@ public sealed class DeepSeekOcrEngine : IOcrEngine
     {
         truncated = false;
 
-        if (DeepSeekBoxMapper.HasMarkers(text))
+        // A box is only usable against known slot geometry. Without it the markers say
+        // nothing about which slot a line belongs to, so treating them as positional data
+        // would be worse than ignoring them.
+        if (page.Slots.Count > 0 && DeepSeekBoxMapper.HasMarkers(text))
             return DeepSeekBoxMapper.Map(text, page.Height, page.Slots);
 
-        return DeepSeekBoxMapper.MapByOrder(text, page.Slots, out truncated);
+        // Order fallback still needs an ordered label list. That comes from the page's
+        // labels, not from its slot geometry: a caller that knows the labels but not their
+        // pixel extents can still accept an exact-count answer, and must refuse anything else.
+        var ordered = page.Slots.Count > 0
+            ? page.Slots
+            : page.Labels.Select(l => new OcrSlotHint(l, 0, 0)).ToList();
+
+        return DeepSeekBoxMapper.MapByOrder(text, ordered, out truncated);
     }
 
     private static string Trim(string s) => s.Length <= 300 ? s : s[..300] + "...";

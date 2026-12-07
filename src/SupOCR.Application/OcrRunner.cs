@@ -87,6 +87,7 @@ public sealed class OcrRunner
                     Width = page.Width,
                     Height = page.Height,
                     Labels = page.Slots.Select(s => s.Label).ToList(),
+                    Slots = SlotHints(page),
                 }, cancellationToken);
             }
             catch (OperationCanceledException)
@@ -129,5 +130,20 @@ public sealed class OcrRunner
         }
 
         return new OcrRunResult(processed, filled, empty, failed, failures);
+    }
+
+    /// <summary>
+    /// Slot geometry for a layout-aware engine.
+    ///
+    /// A task built before geometry was recorded reports zero extents; handing those to a
+    /// box mapper would put every line on the first slot. Returning nothing makes the
+    /// engine fall back to its order check, which refuses a page instead of miscasting it.
+    /// </summary>
+    private static IReadOnlyList<OcrSlotHint> SlotHints(PageRecord page)
+    {
+        if (page.Slots.Count == 0) return Array.Empty<OcrSlotHint>();
+        if (page.Slots.Any(s => s.BottomPx <= s.TopPx)) return Array.Empty<OcrSlotHint>();
+
+        return page.Slots.Select(s => new OcrSlotHint(s.Label, s.TopPx, s.BottomPx)).ToList();
     }
 }
