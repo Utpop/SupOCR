@@ -120,3 +120,42 @@ tool rather than "nothing has been recognised yet":
 ```json
 {"srt":"","cues":0,"recognised":0,"missingText":573,"note":"no row has text yet; nothing was recognised for this task"}
 ```
+
+## One damaged directory hiding every task
+
+`TaskStore.Load` threw on invalid JSON, and `ListTasks` called it for every id, so a single
+corrupt `task.json` made the whole list fail:
+
+```
+list_tasks  ERROR -32603: Expected start of a property name or value...
+```
+
+Every healthy task became unreachable through both front ends. Measured with
+`tools/probe_damaged.py`, which plants an invalid document, an empty one, and a directory whose
+document is missing:
+
+| Call | Before | After |
+|---|---|---|
+| `list_tasks` | error, nothing listed | the healthy task |
+| `list_damaged_tasks` | did not exist | 3 entries with a reason each |
+| `status broken` | JSON parser error | "exists but its document cannot be read (not valid JSON …)" |
+| `status missing` | "task not found" | unchanged: it really is absent |
+
+`Load` no longer throws; `TryLoad` reports why. `GetTask` distinguishes "not found" from
+"found but unreadable", because one needs a re-import and the other needs a repair. Damage is
+its own tool rather than a changed shape for `list_tasks`, so no existing caller breaks.
+
+A directory whose document is gone is also reported: it is invisible to `ListTaskIds`, which
+only lists openable tasks, so nothing would ever have offered to clean it up.
+
+## A page stranded at the budget boundary
+
+`OcrRunOptions.LimitPages` is a hard cap, and the lease window has to respect it. It added
+pages to its "already attempted" set as soon as the lease succeeded, so a page leased just
+past the boundary was released and then permanently excluded — one page short, silently, and
+only sometimes, which is why a flaky test rather than a report found it.
+
+The set now means "handled in this run": added on success and on failure, never on a lease
+that is given back, and never on cancellation. Two tests pin it: a window of 5 against a budget
+of 7 processes exactly 7, and six capped runs of 4 over 12 pages drain every page exactly once
+with a seventh run finding nothing left.

@@ -65,6 +65,12 @@ public sealed class SupServer
                 Schema(("taskId", "string", "Task id", true),
                        ("pageMode", "string", "agent | document | compact, default document", false))),
 
+            Tool("supocr_list_damaged_tasks",
+                "Task directories that exist but cannot be read, with the reason. " +
+                "Kept separate from supocr_list_tasks so a broken directory never hides the " +
+                "healthy ones.",
+                Schema()),
+
             Tool("supocr_get_page",
                 "Return ONE composed page image plus its label to EventId table. " +
                 "Omit pageNumber to lease the next pending page.",
@@ -217,6 +223,7 @@ public sealed class SupServer
                 "supocr_inspect_sup" => Inspect(args),
                 "supocr_create_task" => CreateTask(args),
                 "supocr_list_tasks" => ListTasks(),
+                "supocr_list_damaged_tasks" => ListDamagedTasks(),
                 "supocr_rebuild_pages" => RebuildPages(args),
                 "supocr_get_page" => GetPage(args),
                 "supocr_submit_ocr" => SubmitOcr(args),
@@ -318,7 +325,21 @@ public sealed class SupServer
                 ["createdAt"] = task.CreatedAt.ToString("O"),
             });
         }
+
         return Text(rows);
+    }
+
+    private JsonObject ListDamagedTasks()
+    {
+        var damaged = _service.ListDamagedTasks();
+
+        return Text(new JsonArray(damaged.Select(d => (JsonNode)new JsonObject
+        {
+            ["taskId"] = d.TaskId,
+            ["directory"] = d.Directory,
+            ["reason"] = d.Reason,
+            ["hint"] = "delete this directory, or re-import the source SUP",
+        }).ToArray()));
     }
 
     private JsonObject RebuildPages(JsonObject args)

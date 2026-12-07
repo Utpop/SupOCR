@@ -42,8 +42,10 @@ test host entirely.
 | Data safety | re-import is refused and names what would be lost, explicit overwrite still works, export will not replace a non-empty file, an empty one is fine, a blank reply is rejected and leaves the page pending |
 | Export timing | an overlapping cue is trimmed to the next start, a zero-length cue gets 1 ms, cues are written in start order, the trimmed file passes strict validation |
 | MCP arguments | a string for an integer and a number for a string are both refused, a whole-number double is accepted, a missing argument is named, an unknown tool is rejected |
+| Damaged tasks | one broken document does not hide healthy tasks, damage is reported with a reason, "unreadable" is distinguished from "not found", a damaged directory can be deleted |
+| Page budget | a window larger than the budget processes exactly the budget, repeated capped runs drain every page exactly once |
 
-166 tests, all green.
+173 tests, all green.
 
 ## Not covered yet
 

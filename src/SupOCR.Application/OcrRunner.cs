@@ -76,11 +76,14 @@ public sealed class OcrRunner
             cancellationToken.ThrowIfCancellationRequested();
 
             var chunk = new List<PageRecord>();
+
+            // Pages already counted against the budget are excluded from leasing; pages merely
+            // in flight are not, because a page released at the budget boundary has to be
+            // readable by the next run of this loop.
             while (chunk.Count < window && processed + chunk.Count < budget)
             {
                 var handout = _service.LeaseNextPage(taskId, "direct-api", TimeSpan.FromMinutes(10), attempted);
                 if (handout is null) break;
-                attempted.Add(handout.Page.PageNumber);
                 chunk.Add(handout.Page);
             }
 
@@ -95,8 +98,8 @@ public sealed class OcrRunner
             {
                 if (error is OperationCanceledException)
                 {
-                    // The page goes back so a later run can read it; the rest of the window
-                    // is still stored below, because those pages were read and paid for.
+                    // The page goes back to pending and is NOT marked attempted: a cancelled
+                    // run did not handle it, and a later run must be free to read it.
                     _service.ReleasePage(taskId, page.PageNumber);
                     cancelled = true;
                     continue;
@@ -105,8 +108,11 @@ public sealed class OcrRunner
                 if (error is not null)
                 {
                     // A failed page goes back to pending so a later run retries it; it is not
-                    // marked done, because a silent skip would leave a hole in the SRT.
+                    // marked done, because a silent skip would leave a hole in the SRT. It IS
+                    // marked attempted, or this loop would lease it again immediately and
+                    // burn the entire budget on one broken page.
                     _service.ReleasePage(taskId, page.PageNumber);
+                    attempted.Add(page.PageNumber);
                     failed++;
                     failures.Add($"page {page.PageNumber}: {error.Message}");
                     processed++;
@@ -117,6 +123,7 @@ public sealed class OcrRunner
                 var outcome = _service.SubmitPageOcr(taskId, page.PageNumber, rows,
                     result.EngineName, result.ModelName);
 
+                attempted.Add(page.PageNumber);
                 filled += outcome.Accepted;
                 empty += page.Slots.Count - outcome.Accepted;
                 processed++;

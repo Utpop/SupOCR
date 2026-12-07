@@ -230,8 +230,40 @@ public sealed class TaskService
         return result.OrderByDescending(d => d.CreatedAt).ToList();
     }
 
+    /// <summary>
+    /// Task directories that exist but cannot be read, with the reason.
+    ///
+    /// Reported separately from <see cref="ListTasks"/> so one damaged directory cannot hide
+    /// every healthy task. The user needs to know both that the others are fine and that
+    /// this one needs attention.
+    /// </summary>
+    public IReadOnlyList<DamagedTask> ListDamagedTasks()
+    {
+        var damaged = new List<DamagedTask>();
+
+        // Every directory, not only the openable ones: a crash can leave a directory whose
+        // document is gone, and that one is invisible to ListTaskIds.
+        foreach (var id in _store.ListAllTaskDirectories())
+        {
+            if (_store.TryLoad(id, out var error) is null)
+                damaged.Add(new DamagedTask(id, _store.TaskDirectory(id), error ?? "unreadable"));
+        }
+
+        return damaged;
+    }
+
     public TaskDocument GetTask(string taskId)
-        => _store.Load(taskId) ?? throw new InvalidOperationException($"task not found: {taskId}");
+    {
+        var document = _store.TryLoad(taskId, out var error);
+
+        // "not found" and "found but unreadable" need different fixes: delete and re-import
+        // versus repair or delete. Saying only "not found" for a corrupted file sends the
+        // user looking for the wrong problem.
+        return document ?? throw new InvalidOperationException(
+            error == "document missing"
+                ? $"task not found: {taskId}"
+                : $"task {taskId} exists but its document cannot be read ({error})");
+    }
 
     /// <summary>
     /// Hands out one page and reserves it. An expired lease is reclaimable so a dead
@@ -859,6 +891,8 @@ public sealed class TaskService
         return SrtWriter.Build(lines);
     }
 }
+
+public sealed record DamagedTask(string TaskId, string Directory, string Reason);
 
 public sealed record PageCoverage(int PageNumber, int Slots, int Filled, double Coverage, string State);
 

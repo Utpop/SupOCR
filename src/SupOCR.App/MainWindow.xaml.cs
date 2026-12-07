@@ -332,16 +332,41 @@ public sealed partial class MainWindow : Window
     private async void OnLoadTaskClick(object sender, RoutedEventArgs e)
     {
         var tasks = _service.ListTasks();
-        if (tasks.Count == 0)
+        var damaged = _service.ListDamagedTasks();
+
+        if (tasks.Count == 0 && damaged.Count == 0)
         {
             StatusText.Text = "没有找到任务";
             return;
         }
 
+        if (tasks.Count == 0)
+        {
+            var reasons = string.Join("\n", damaged.Select(d => $"{d.TaskId}: {d.Reason}"));
+            await new ContentDialog
+            {
+                Title = "任务都无法读取",
+                Content = new TextBlock
+                {
+                    Text = reasons,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true,
+                },
+                CloseButtonText = "知道了",
+                XamlRoot = Content.XamlRoot,
+            }.ShowAsync();
+            return;
+        }
+
         var list = new ListView { Height = 320, Width = 460, SelectionMode = ListViewSelectionMode.Single };
-        list.ItemsSource = tasks
-            .Select(t => $"{Path.GetFileName(t.SourcePath)} · {t.Events.Count} 条 · {t.CreatedAt:MM-dd HH:mm}")
+        // A damaged directory is listed but cannot be opened; showing it makes the problem
+        // visible instead of leaving the user wondering why a film is missing.
+        var entries = tasks
+            .Select(t => new { Id = t.TaskId, Text = $"{Path.GetFileName(t.SourcePath)} · {t.Events.Count} 条 · {t.CreatedAt:MM-dd HH:mm}" })
+            .Concat(damaged.Select(d => new { Id = d.TaskId, Text = $"⚠ {d.TaskId} · {d.Reason}" }))
             .ToList();
+
+        list.ItemsSource = entries.Select(x => x.Text).ToList();
         list.SelectedIndex = 0;
 
         var dialog = new ContentDialog
@@ -357,7 +382,27 @@ public sealed partial class MainWindow : Window
         var choice = await dialog.ShowAsync();
         if (choice == ContentDialogResult.None || list.SelectedIndex < 0) return;
 
-        var picked = tasks[list.SelectedIndex];
+        // Resolve by id: the list holds damaged entries too, so an index into "tasks" would
+        // point at the wrong film as soon as one is present.
+        var pickedId = entries[list.SelectedIndex].Id;
+        var picked = tasks.FirstOrDefault(t => t.TaskId == pickedId);
+        var damagedEntry = damaged.FirstOrDefault(d => d.TaskId == pickedId);
+
+        if (picked is null)
+        {
+            if (choice == ContentDialogResult.Secondary && damagedEntry is not null)
+            {
+                _service.DeleteTask(damagedEntry.TaskId);
+                StatusText.Text = "已删除损坏的任务 " + damagedEntry.TaskId;
+            }
+            else
+            {
+                StatusText.Text = damagedEntry is null
+                    ? "任务已消失"
+                    : $"任务无法读取：{damagedEntry.Reason}";
+            }
+            return;
+        }
 
         if (choice == ContentDialogResult.Secondary)
         {

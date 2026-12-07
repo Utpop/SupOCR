@@ -47,17 +47,59 @@ public sealed class TaskStore
     }
 
     public TaskDocument? Load(string taskId)
-    {
-        var file = Path.Combine(TaskDirectory(taskId), "task.json");
-        if (!File.Exists(file)) return null;
+        => TryLoad(taskId, out _);
 
-        // FileShare.Delete matters: without it a reader blocks the atomic replace below,
-        // and the writer fails with a sharing violation while nothing is actually wrong.
-        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete);
-        using var reader = new StreamReader(stream);
-        var json = reader.ReadToEnd();
-        return string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<TaskDocument>(json, Options);
+    /// <summary>
+    /// Loads a task, reporting why it failed instead of throwing.
+    ///
+    /// A single unreadable document used to abort the whole task list, so one damaged file
+    /// hid every healthy task and the tool looked broken. Corruption is a property of one
+    /// directory, and it is reported as such.
+    /// </summary>
+    public TaskDocument? TryLoad(string taskId, out string? error)
+    {
+        error = null;
+        var file = Path.Combine(TaskDirectory(taskId), "task.json");
+        if (!File.Exists(file))
+        {
+            error = "document missing";
+            return null;
+        }
+
+        try
+        {
+            // FileShare.Delete matters: without it a reader blocks the atomic replace below,
+            // and the writer fails with a sharing violation while nothing is actually wrong.
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            var json = reader.ReadToEnd();
+
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                error = "document is empty";
+                return null;
+            }
+
+            var document = JsonSerializer.Deserialize<TaskDocument>(json, Options);
+            if (document is null)
+            {
+                error = "document parsed to nothing";
+                return null;
+            }
+
+            return document;
+        }
+        catch (JsonException ex)
+        {
+            error = "document is not valid JSON: " + ex.Message;
+            return null;
+        }
+        catch (IOException ex)
+        {
+            error = "document could not be read: " + ex.Message;
+            return null;
+        }
     }
 
     public bool Exists(string taskId) => File.Exists(Path.Combine(TaskDirectory(taskId), "task.json"));
@@ -177,11 +219,29 @@ public sealed class TaskStore
         }
     }
 
+    /// <summary>
+    /// Task ids that can be opened: directories holding a document.
+    /// </summary>
     public IReadOnlyList<string> ListTaskIds()
     {
         if (!Directory.Exists(_root)) return Array.Empty<string>();
         return Directory.GetDirectories(_root)
             .Where(d => File.Exists(Path.Combine(d, "task.json")))
+            .Select(d => Path.GetFileName(d)!)
+            .OrderBy(n => n, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Every directory under the root, whether or not it holds a document.
+    ///
+    /// A directory left behind by a crash has no document, so <see cref="ListTaskIds"/> does
+    /// not mention it and nothing would ever offer to clean it up.
+    /// </summary>
+    public IReadOnlyList<string> ListAllTaskDirectories()
+    {
+        if (!Directory.Exists(_root)) return Array.Empty<string>();
+        return Directory.GetDirectories(_root)
             .Select(d => Path.GetFileName(d)!)
             .OrderBy(n => n, StringComparer.Ordinal)
             .ToList();
