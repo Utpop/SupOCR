@@ -158,6 +158,34 @@ python -u tools/fetch_pages.py 1 2 3      # writes tools/agent-pages/page_NNN.pn
 python -u tools/submit_agent_pages.py
 ```
 
+## Third defect: the first cue of a film
+
+The corpus check is "no cue under 0.30 s". After the label fixes it still reported one short
+cue in 怒火救援 and one in 鳗鱼, both at the very start of the film.
+
+The cause was in `EventMerger`'s transient absorption, which only ever looked backwards: a
+short event extends the cue before it. At the start there is no cue before it, so a leading
+fade step survived as a 0.08 s cue. The first fix handed the fragment's start to the next
+cue, which still left the second step short when a fade arrived as a run of three.
+
+Fixed by accumulating the whole leading run and giving its earliest start to the first real
+cue, and only when the run is adjacent to it: a short event separated by a gap is a real
+flash, and moving a later start across that gap would claim text that was not on screen.
+
+Corpus after the fix, all nine files:
+
+| File | Events | Fade frames merged | Cues under 0.30 s |
+|---|---|---|---|
+| 伦尼的故事 | 1832 | 50 | 0 |
+| 千惊万险 | 569 | 27 | 0 |
+| 怒火救援 | 1654 | 1038 | 0 |
+| 成功的滋味 | 1378 | 44 | 0 |
+| 擦鞋童 | 1157 | 15 | 0 |
+| 日瓦戈医生 | 1669 | 3 | 0 |
+| 海上花 | 1199 | 4 | 0 |
+| 财色惊魂 | 1167 | 21 | 0 |
+| 鳗鱼 | 985 | 121 | 0 |
+
 ## Still unverified
 
 - **Empty-slot behaviour.** Whether a reader reports a missing label instead of shifting

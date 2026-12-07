@@ -8,8 +8,14 @@ public sealed class SubtitleEvent
 {
     public required string EventId { get; init; }
 
-    /// <summary>Unwrapped 90 kHz presentation timestamp of the composition that started the event.</summary>
-    public required long StartPts { get; init; }
+    /// <summary>
+    /// Unwrapped 90 kHz presentation timestamp of the composition that started the event.
+    ///
+    /// Settable because merging can move a start: a leading fade fragment hands its start to
+    /// the cue it belongs to. Only the merger writes it, and never later than the parse-time
+    /// value, so a timestamp still comes from the container rather than from a model.
+    /// </summary>
+    public required long StartPts { get; set; }
 
     /// <summary>Unwrapped 90 kHz timestamp at which the event stopped being displayed.</summary>
     public long EndPts { get; set; }

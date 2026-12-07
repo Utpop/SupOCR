@@ -277,11 +277,25 @@ if (args.Contains("--list-short"))
 {
     Console.WriteLine();
     Console.WriteLine("short events (under 0.30s):");
-    foreach (var m in merged.Where(m => m.Primary.Duration.TotalSeconds < 0.30).Take(25))
+    for (int i = 0; i < merged.Count; i++)
     {
+        var m = merged[i];
+        if (m.Primary.Duration.TotalSeconds >= 0.30) continue;
+
+        // Position matters: a short cue at the very start cannot be absorbed into a previous
+        // cue the way a mid-film fade step can, so it is reported with its neighbours.
+        string prev = i > 0
+            ? $"{merged[i - 1].Primary.Start.TotalSeconds:F3}-{merged[i - 1].Primary.End.TotalSeconds:F3}"
+            : "(first)";
+        string next = i + 1 < merged.Count
+            ? $"{merged[i + 1].Primary.Start.TotalSeconds:F3}-{merged[i + 1].Primary.End.TotalSeconds:F3}"
+            : "(last)";
+
         var key = string.Join("|", regionsByEvent.TryGetValue(m.Primary.EventId, out var rs)
             ? rs.Select(r => r.Shape.Key[..Math.Min(10, r.Shape.Key.Length)]) : Array.Empty<string>());
-        Console.WriteLine($"  {m.Primary.Start.TotalSeconds,8:F3}-{m.Primary.End.TotalSeconds,8:F3} {m.Primary.Duration.TotalSeconds,5:F2}s {m.Primary.Bounds,-16} shape={key}");
+
+        Console.WriteLine($"  #{i,4} {m.Primary.Start.TotalSeconds,8:F3}-{m.Primary.End.TotalSeconds,8:F3} {m.Primary.Duration.TotalSeconds,5:F2}s {m.Primary.Bounds,-16} sources={m.Sources.Count} prev={prev} next={next}");
+        Console.WriteLine($"        shape={key}");
     }
 }
 

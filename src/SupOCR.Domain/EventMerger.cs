@@ -68,22 +68,61 @@ public static class EventMerger
 
         Flush();
 
-        // Second pass: a very short event squeezed between two neighbours is a cross-fade
-        // artefact. Its span belongs to the previous cue, and its text is discarded rather
-        // than turned into a stutter of one-frame cues.
+        // Second pass: a very short event is a fade step, not a cue. Real subtitles do not
+        // flash for a third of a second.
+        //
+        // Where its span goes depends on where it sits. In the middle it extends the cue
+        // before it. At the very start there is no cue before it, and dropping it outright
+        // would delete the first thing the film ever says — so it hands its start to the cue
+        // after it instead, which is the same fade the fragment belongs to.
         var absorbed = 0;
         var cleaned = new List<MergedEvent>(result.Count);
+        MergedEvent? leading = null;
+
         foreach (var item in result)
         {
             long span = item.Primary.EndPts - item.Primary.StartPts;
 
-            if (span < TransientThresholdPts && cleaned.Count > 0)
+            if (span < TransientThresholdPts && cleaned.Count == 0)
+            {
+                // A fade at the very start arrives as a *run* of short steps, not one. They
+                // accumulate here, and the whole run hands its earliest start to the first
+                // real cue. Handing over one step at a time would leave the second step
+                // short, which is what the film's first line produced before this fix.
+                if (leading is null)
+                {
+                    leading = item;
+                }
+                else
+                {
+                    leading.Primary.EndPts = Math.Max(leading.Primary.EndPts, item.Primary.EndPts);
+                }
+
+                absorbed++;
+                continue;
+            }
+
+            if (span < TransientThresholdPts)
             {
                 var prev = cleaned[^1];
                 prev.Primary.EndPts = Math.Max(prev.Primary.EndPts, item.Primary.EndPts);
                 prev.Primary.EndTimeSource = item.Primary.EndTimeSource;
                 absorbed++;
                 continue;
+            }
+
+            if (leading is not null)
+            {
+                // Only when the run is immediately followed by the cue it belongs to: a run
+                // separated by a gap is a real flash, and moving a later cue's start back
+                // across that gap would claim text that was not on screen yet.
+                if (item.Primary.StartPts - leading.Primary.EndPts <= MaxGapPts)
+                {
+                    item.Primary.StartPts = leading.Primary.StartPts;
+                    item.Primary.EndTimeSource = leading.Primary.EndTimeSource;
+                }
+
+                leading = null;
             }
 
             cleaned.Add(item);
