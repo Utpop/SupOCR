@@ -92,6 +92,11 @@ One tool call and one metadata block per 12 cues instead of per cue.
 **A printed label column.** The model echoes `#NNN`. Mapping becomes a lookup instead of
 an inference about row order.
 
+**One row per visual block, one cue per event.** A single composition can hold a top note
+and a dialogue line as two objects. They are extracted separately, recognised separately and
+reviewed separately, then joined back into one cue on export — see
+`docs/MULTI_REGION_EVENTS.md` for the five layers that had to learn about regions.
+
 **Fade merging by similarity.** A fade-in emits one display set per step whose palette
 changes with each step. Exact hashes fail because anti-aliased edges drift; the signature
 compares 6 px block grids by Jaccard overlap at 0.82, then absorbs sub-0.3 s transients.
