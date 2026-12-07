@@ -121,6 +121,33 @@ a wide crop overflow the pane and be clipped by the ScrollViewer. It now sets an
 width and height from the pane's own size, refits on `SizeChanged`, and never enlarges past
 3x. A reviewer sees the whole crop at a readable zoom.
 
+## Agent channel, measured end to end
+
+The agent path cannot be unit tested: only a vision model can say whether a composed page is
+legible. It was therefore run for real on 海上花 (1199 events after merging), three pages,
+36 labels, through the same MCP tools a live agent uses.
+
+| Metric | Result |
+|---|---|
+| events / pages | 1199 / 98 at 12 slots |
+| pages read | 3 (36 slots) |
+| labels recovered | 36 / 36 |
+| label misreads | 0 |
+| text accepted on submit | 36 / 36, no rejected labels |
+| SRT cues produced | 36, in PTS order |
+| text fidelity | includes `（服气）`, `"五进魁"`, `（和我们）`, `……` |
+
+Two readings were double-checked against the page image: `#004 我倒有点不服帖（服气）！`
+keeps the parenthesis and the exclamation mark, and `#007 "五进魁" 平局！ 平局！` keeps the
+quotes. Punctuation is the first thing a transcription drops, so it is the thing worth
+checking.
+
+```bash
+python -u tools/fetch_pages.py 1 2 3      # writes tools/agent-pages/page_NNN.png
+# read the images, then
+python -u tools/submit_agent_pages.py
+```
+
 ## Still unverified
 
 - **Empty-slot behaviour.** Whether a reader reports a missing label instead of shifting

@@ -26,6 +26,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Button x:Name="OpenButton" Click="OnOpenClick" Content="打开 SUP" Grid.Column="0">
                 <Button.KeyboardAccelerators>
@@ -37,22 +38,27 @@
                           VerticalAlignment="Center" />
             <TextBlock x:Name="StatusText" Grid.Column="3" VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" Opacity="0.75" Margin="8,0,0,0" />
-            <Button x:Name="AcceptAllButton" Click="OnAcceptAllClick" Content="批量接受" Grid.Column="4" IsEnabled="False" />
-            <Button x:Name="AcceptButton" Click="OnAcceptClick" Content="接受建议 (Enter)" Grid.Column="5" IsEnabled="False">
+            <Button x:Name="ConfirmButton" Click="OnConfirmClick" Content="确认原文 (Ctrl+Enter)" Grid.Column="4" IsEnabled="False">
+                <Button.KeyboardAccelerators>
+                    <KeyboardAccelerator Modifiers="Control" Key="Enter" />
+                </Button.KeyboardAccelerators>
+            </Button>
+            <Button x:Name="AcceptAllButton" Click="OnAcceptAllClick" Content="批量接受" Grid.Column="5" IsEnabled="False" />
+            <Button x:Name="AcceptButton" Click="OnAcceptClick" Content="接受建议 (Enter)" Grid.Column="6" IsEnabled="False">
                 <Button.KeyboardAccelerators>
                     <KeyboardAccelerator Key="Enter" />
                 </Button.KeyboardAccelerators>
             </Button>
-            <Button x:Name="RejectButton" Click="OnRejectClick" Content="拒绝建议 (Del)" Grid.Column="6" IsEnabled="False">
+            <Button x:Name="RejectButton" Click="OnRejectClick" Content="拒绝建议 (Del)" Grid.Column="7" IsEnabled="False">
                 <Button.KeyboardAccelerators>
                     <KeyboardAccelerator Key="Delete" />
                 </Button.KeyboardAccelerators>
             </Button>
-            <Button x:Name="AutoButton" Click="OnAutoOcrClick" Content="自动识别" Grid.Column="7" IsEnabled="False" />
-            <Button x:Name="ProofreadButton" Click="OnProofreadClick" Content="AI 校对" Grid.Column="8" IsEnabled="False" />
-            <Button x:Name="RebuildButton" Click="OnRebuildClick" Content="重建页面" Grid.Column="9" IsEnabled="False"
+            <Button x:Name="AutoButton" Click="OnAutoOcrClick" Content="自动识别" Grid.Column="8" IsEnabled="False" />
+            <Button x:Name="ProofreadButton" Click="OnProofreadClick" Content="AI 校对" Grid.Column="9" IsEnabled="False" />
+            <Button x:Name="RebuildButton" Click="OnRebuildClick" Content="重建页面" Grid.Column="10" IsEnabled="False"
                     ToolTipService.ToolTip="用另一种页模式重新生成页面（页模式决定每页槽数，不能就地更改）" />
-            <Button x:Name="ExportButton" Click="OnExportClick" Content="导出 SRT" Grid.Column="10" IsEnabled="False">
+            <Button x:Name="ExportButton" Click="OnExportClick" Content="导出 SRT" Grid.Column="11" IsEnabled="False">
                 <Button.KeyboardAccelerators>
                     <KeyboardAccelerator Modifiers="Control" Key="E" />
                 </Button.KeyboardAccelerators>

@@ -438,9 +438,16 @@ public sealed class TaskService
                 return true;
             }
 
+            // A decision records the text as it stood when the human made it. Accepting a
+            // row that has no proposal therefore snapshots the OCR text instead of storing
+            // an empty string: an empty FinalText only looks correct because the effective
+            // text falls back to OCR, and that fallback would change the meaning of the
+            // decision as soon as the OCR row is rewritten.
             var text = decision.Kind switch
             {
-                ReviewDecisionKind.Accept => doc.Suggestions.TryGetValue(eventId, out var s) ? s.ProposedText : string.Empty,
+                ReviewDecisionKind.Accept => doc.Suggestions.TryGetValue(eventId, out var s)
+                    ? s.ProposedText
+                    : doc.Ocr.TryGetValue(eventId, out var accepted) ? accepted.Text : string.Empty,
                 ReviewDecisionKind.Reject => doc.Ocr.TryGetValue(eventId, out var o) ? o.Text : string.Empty,
                 ReviewDecisionKind.Edit => decision.Text ?? string.Empty,
                 _ => string.Empty,

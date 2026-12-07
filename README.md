@@ -67,11 +67,22 @@ per label; `submit_ocr` resolves each label to an event and rejects unknown ones
 
 ## Desktop app
 
-Three panes: event list with status colour, the original subtitle image with a zoomable
-scroll viewer, and the review panel showing OCR text, AI suggestion with its reason, and
-the final text box. Filters cover pending, suggested, uncertain, failed and confirmed.
-Keyboard: `Ctrl+O` open, `Ctrl+E` export, `Enter` accept, `Del` reject,
-`Ctrl+Up`/`Ctrl+Down` move through the list.
+Three panes: event list with status colour, the original subtitle crop fitted to the pane,
+and the review panel showing OCR text, AI suggestion with its reason, and the final text.
+
+| Action | How | What it does |
+|---|---|---|
+| 打开 SUP | `Ctrl+O` | pick a file, choose a page mode, compose pages |
+| 载入任务 | button | reopen a task from the task list |
+| 确认原文 | `Ctrl+Enter` | record the OCR text as reviewed |
+| 批量接受 | button | accept every row that has a proposal |
+| 接受建议 / 拒绝建议 | `Enter` / `Del` | decide one row against its proposal |
+| 自动识别 | button | Direct API OCR over pending pages |
+| AI 校对 | button | text-only proofreading, stored as proposals |
+| 重建页面 | button | recompose for another page mode, keeping text |
+| 导出 SRT | `Ctrl+E` | choose a destination; optionally export confirmed rows only |
+
+`Ctrl+Up`/`Ctrl+Down` move through the list without leaving the text box.
 
 ## Design decisions
 

@@ -47,6 +47,34 @@ public static class PageLayoutPresets
         LayoutVersion = 3,
     };
 
+    /// <summary>
+    /// 8 slots on 1920x1280, for a reader that keeps losing labels at 12.
+    ///
+    /// This exists because label loss is not a hypothesis: a chat model occasionally skips a
+    /// row, and the only fixes are a smaller page or a different reader. Shrinking the page
+    /// costs more calls but keeps the label contract, which is worth more than the calls.
+    /// </summary>
+    public static PageLayoutOptions Compact { get; } = new()
+    {
+        CanvasWidth = 1920,
+        CanvasHeight = 1280,
+        MaxSlots = 8,
+        GlyphTargetHeight = 60,
+        LabelColumnWidth = 120,
+        LabelGlyphSize = 28,
+        LabelGap = 16,
+        LayoutVersion = 2,
+    };
+
     /// <summary>Picks the preset for an engine's preferred slot count.</summary>
-    public static PageLayoutOptions ForSlots(int slots) => slots >= 24 ? DocumentOcr : Agent;
+    public static PageLayoutOptions ForSlots(int slots) => slots >= 24 ? DocumentOcr : slots <= 8 ? Compact : Agent;
+
+    /// <summary>Resolves a page-mode name as the CLI, MCP server and app spell it.</summary>
+    public static PageLayoutOptions? FromName(string? name) => name?.ToLowerInvariant() switch
+    {
+        "agent" => Agent,
+        "document" => DocumentOcr,
+        "compact" => Compact,
+        _ => null,
+    };
 }

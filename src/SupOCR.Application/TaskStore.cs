@@ -51,7 +51,10 @@ public sealed class TaskStore
         var file = Path.Combine(TaskDirectory(taskId), "task.json");
         if (!File.Exists(file)) return null;
 
-        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        // FileShare.Delete matters: without it a reader blocks the atomic replace below,
+        // and the writer fails with a sharing violation while nothing is actually wrong.
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
         using var reader = new StreamReader(stream);
         var json = reader.ReadToEnd();
         return string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<TaskDocument>(json, Options);
@@ -70,7 +73,37 @@ public sealed class TaskStore
             var tmp = file + ".tmp";
 
             File.WriteAllText(tmp, JsonSerializer.Serialize(document, Options));
-            File.Move(tmp, file, overwrite: true);
+            ReplaceWithRetry(tmp, file);
+        }
+    }
+
+    /// <summary>
+    /// Replaces a file, retrying a transient sharing or IO failure.
+    ///
+    /// A replace can fail for reasons that have nothing to do with the data: a virus scanner
+    /// reading the new file, the search indexer touching the old one, or a reader that opened
+    /// without delete sharing. Failing an OCR run over any of those would be a false alarm,
+    /// so the retry is bounded and the last exception is what surfaces.
+    /// </summary>
+    private static void ReplaceWithRetry(string source, string destination)
+    {
+        const int attempts = 6;
+
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(source, destination, overwrite: true);
+                return;
+            }
+            catch (IOException) when (attempt < attempts)
+            {
+                Thread.Sleep(20 * attempt);
+            }
+            catch (UnauthorizedAccessException) when (attempt < attempts)
+            {
+                Thread.Sleep(20 * attempt);
+            }
         }
     }
 

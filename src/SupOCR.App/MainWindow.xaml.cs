@@ -209,6 +209,7 @@ public sealed partial class MainWindow : Window
         };
         modeBox.Items.Add("文档 OCR · 40 槽 / 1920x3280（按页计费通道，页数约为 1/3）");
         modeBox.Items.Add("Agent · 12 槽 / 1920x1280（聊天视觉通道，标签回显更稳）");
+        modeBox.Items.Add("紧凑 · 8 槽 / 1920x1280（模型频繁漏标签时使用）");
 
         var modeDialog = new ContentDialog
         {
@@ -238,9 +239,12 @@ public sealed partial class MainWindow : Window
 
         if (await modeDialog.ShowAsync() != ContentDialogResult.Primary) return;
 
-        var layout = modeBox.SelectedIndex == 0
-            ? SupOCR.Rendering.PageLayoutPresets.DocumentOcr
-            : SupOCR.Rendering.PageLayoutPresets.Agent;
+        var layout = modeBox.SelectedIndex switch
+        {
+            0 => SupOCR.Rendering.PageLayoutPresets.DocumentOcr,
+            2 => SupOCR.Rendering.PageLayoutPresets.Compact,
+            _ => SupOCR.Rendering.PageLayoutPresets.Agent,
+        };
 
         SetBusy(true, "正在解析…");
 
@@ -386,6 +390,9 @@ public sealed partial class MainWindow : Window
         ConfirmStateText.Text = item.IsConfirmed ? "已确认" : "尚未确认";
         TimeText.Text = Format(item.StartPts) + " -> " + Format(item.EndPts);
 
+        // Confirming a correct line must not require a suggestion: most rows will never get
+        // one, and retyping 1199 correct lines by hand is not a review workflow.
+        ConfirmButton.IsEnabled = item.OcrText.Length > 0 && !item.IsConfirmed;
         AcceptButton.IsEnabled = item.ProposedText.Length > 0 && item.ProposedText != item.OcrText;
         RejectButton.IsEnabled = item.ProposedText.Length > 0;
         PrevButton.IsEnabled = ItemList.SelectedIndex > 0;
@@ -500,6 +507,30 @@ public sealed partial class MainWindow : Window
         _service.ApplyReviewDecision(_task.TaskId, _current.Item.EventId,
             new ReviewDecision(ReviewDecisionKind.Reset));
         RefreshCurrent(_current.Item.EventId, ItemList.SelectedIndex);
+    }
+
+    /// <summary>
+    /// Confirms the OCR text as it stands.
+    ///
+    /// This records a decision rather than an absence of one, so the row reaches the SRT
+    /// with the text the reviewer actually looked at. Without it a reviewer facing a
+    /// correct line has no way to approve it short of retyping it.
+    /// </summary>
+    private void OnConfirmClick(object sender, RoutedEventArgs e)
+    {
+        if (_task is null || _current is null) return;
+
+        var text = _current.Item.OcrText;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            StatusText.Text = "该条没有 OCR 文本，请手动输入";
+            return;
+        }
+
+        var eventId = _current.Item.EventId;
+        _service.ApplyReviewDecision(_task.TaskId, eventId,
+            new ReviewDecision(ReviewDecisionKind.Edit, text));
+        RefreshCurrent(eventId, ItemList.SelectedIndex);
     }
 
     private void OnAcceptClick(object sender, RoutedEventArgs e)
@@ -728,6 +759,7 @@ public sealed partial class MainWindow : Window
         };
         modeBox.Items.Add("文档 OCR（40 槽 / 3280 px，按页计费通道）");
         modeBox.Items.Add("Agent（12 槽 / 1280 px，聊天视觉通道）");
+        modeBox.Items.Add("紧凑（8 槽 / 1280 px，模型漏标签时使用）");
 
         var warn = new TextBlock
         {
@@ -754,9 +786,12 @@ public sealed partial class MainWindow : Window
 
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
-        var layout = modeBox.SelectedIndex == 0
-            ? SupOCR.Rendering.PageLayoutPresets.DocumentOcr
-            : SupOCR.Rendering.PageLayoutPresets.Agent;
+        var layout = modeBox.SelectedIndex switch
+        {
+            0 => SupOCR.Rendering.PageLayoutPresets.DocumentOcr,
+            2 => SupOCR.Rendering.PageLayoutPresets.Compact,
+            _ => SupOCR.Rendering.PageLayoutPresets.Agent,
+        };
 
         SetBusy(true, "正在重建页面…");
         var source = _task.SourcePath;

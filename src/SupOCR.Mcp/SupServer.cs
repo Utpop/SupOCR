@@ -51,7 +51,7 @@ public sealed class SupServer
                 "page images, so it must match the channel that will read them.",
                 Schema(("path", "string", "Absolute path to the .sup file", true),
                        ("taskId", "string", "Optional explicit task id", false),
-                       ("pageMode", "string", "agent | document, default agent", false))),
+                       ("pageMode", "string", "agent | document | compact, default agent", false))),
 
             Tool("supocr_list_tasks",
                 "List tasks with page and review progress.",
@@ -62,7 +62,7 @@ public sealed class SupServer
                 "proposals and human decisions; re-parks the pages as pending because the old " +
                 "page numbers no longer exist.",
                 Schema(("taskId", "string", "Task id", true),
-                       ("pageMode", "string", "agent | document, default document", false))),
+                       ("pageMode", "string", "agent | document | compact, default document", false))),
 
             Tool("supocr_get_page",
                 "Return ONE composed page image plus its label to EventId table. " +
@@ -272,12 +272,9 @@ public sealed class SupServer
         var taskId = ArgString(args, "taskId");
         var pageMode = ArgString(args, "pageMode") ?? "agent";
 
-        if (pageMode is not ("agent" or "document"))
-            throw new InvalidOperationException($"unknown pageMode: {pageMode}; use agent or document");
-
-        var layout = pageMode == "document"
-            ? SupOCR.Rendering.PageLayoutPresets.DocumentOcr
-            : SupOCR.Rendering.PageLayoutPresets.Agent;
+        var layout = SupOCR.Rendering.PageLayoutPresets.FromName(pageMode)
+            ?? throw new InvalidOperationException(
+                $"unknown pageMode: {pageMode}; use agent, document or compact");
 
         var result = _service.CreateTask(path, taskId, new TaskBuildOptions { Layout = layout });
 
@@ -319,12 +316,9 @@ public sealed class SupServer
         var taskId = RequireString(args, "taskId");
         var pageMode = ArgString(args, "pageMode") ?? "document";
 
-        if (pageMode is not ("agent" or "document"))
-            throw new InvalidOperationException($"unknown pageMode: {pageMode}; use agent or document");
-
-        var layout = pageMode == "document"
-            ? SupOCR.Rendering.PageLayoutPresets.DocumentOcr
-            : SupOCR.Rendering.PageLayoutPresets.Agent;
+        var layout = SupOCR.Rendering.PageLayoutPresets.FromName(pageMode)
+            ?? throw new InvalidOperationException(
+                $"unknown pageMode: {pageMode}; use agent, document or compact");
 
         var result = _service.RebuildPages(taskId, layout);
 
