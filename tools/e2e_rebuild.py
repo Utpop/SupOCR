@@ -45,7 +45,7 @@ call("initialize")
 
 sample = os.path.join("SUPaa", "怒火救援 Man on Fire (2004).sup")
 created = tool("supocr_create_task", {"path": os.path.join(REPO, sample),
-                                       "taskId": "rb", "pageMode": "document"})
+                                       "taskId": "rb", "pageMode": "document", "allowOverwrite": True})
 print("create:", json.dumps(created, ensure_ascii=False))
 
 doc_path = os.path.join(DATA, "tasks", "rb", "task.json")

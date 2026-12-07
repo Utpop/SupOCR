@@ -64,7 +64,8 @@ send("notifications/initialized")
 call("initialize", {})
 
 sample = os.path.join(REPO, "SUPaa", "海上花 (1998).sup")
-created = tool("supocr_create_task", {"path": sample, "taskId": "agent-flower", "pageMode": "agent"})
+created = tool("supocr_create_task",
+               {"path": sample, "taskId": "agent-flower", "pageMode": "agent", "allowOverwrite": True})
 print("create:", json.dumps(created, ensure_ascii=False))
 task_id = created["taskId"]
 

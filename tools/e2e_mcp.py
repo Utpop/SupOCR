@@ -56,7 +56,12 @@ print("tools:", len(tl))
 
 sample = os.path.join(REPO, "SUPaa", "千惊万险 Sorcerer (1977).sup")
 
-created = tool("supocr_create_task", {"path": sample, "taskId": "e2e-doc", "pageMode": "document"})
+# The .e2e-data store is this script's own scratch space and survives between runs, so a
+# second run would hit the re-import guard and stop at the first assertion. Overwriting is
+# correct here precisely because nothing in it is worth keeping; probe_reimport.py is the
+# script that checks the guard itself and deliberately omits the flag.
+created = tool("supocr_create_task",
+               {"path": sample, "taskId": "e2e-doc", "pageMode": "document", "allowOverwrite": True})
 print("create(document):", json.dumps(created, ensure_ascii=False))
 task_id = created["taskId"]
 
@@ -118,7 +123,8 @@ print("delete:", json.dumps(tool("supocr_delete_task", {"taskId": "no-such-task"
 print("tasks after:", json.dumps(tool("supocr_list_tasks", {}), ensure_ascii=False)[:200])
 
 # --- strict export refuses unreviewed rows --------------------------------
-created2 = tool("supocr_create_task", {"path": sample, "taskId": "e2e-strict", "pageMode": "document"})
+created2 = tool("supocr_create_task",
+                 {"path": sample, "taskId": "e2e-strict", "pageMode": "document", "allowOverwrite": True})
 page3 = tool("supocr_get_page", {"taskId": created2["taskId"]})
 meta3 = page3[0] if isinstance(page3, list) else page3
 rows3 = [{"label": k, "text": "严格测试 " + k} for k in meta3["labels"]]

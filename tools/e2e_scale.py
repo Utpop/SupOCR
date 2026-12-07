@@ -62,7 +62,8 @@ send("notifications/initialized")
 call("initialize", {})
 
 sample = os.path.join(REPO, "SUPaa", "海上花 (1998).sup")
-created = text_of(tool("supocr_create_task", {"path": sample, "taskId": "scale", "pageMode": "agent"}))
+created = text_of(tool("supocr_create_task",
+                        {"path": sample, "taskId": "scale", "pageMode": "agent", "allowOverwrite": True}))
 print("create:", json.dumps(created, ensure_ascii=False))
 task_id = created["taskId"]
 total_pages = created["pages"]

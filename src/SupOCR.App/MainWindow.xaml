@@ -13,16 +13,16 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" Padding="12,8" ColumnSpacing="8">
+        <Grid Grid.Row="0" Padding="12,8,12,6" ColumnSpacing="8" RowSpacing="6">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -59,11 +59,18 @@
                     <KeyboardAccelerator Key="Delete" />
                 </Button.KeyboardAccelerators>
             </Button>
-            <Button x:Name="AutoButton" Click="OnAutoOcrClick" Content="自动识别" Grid.Column="8" IsEnabled="False" />
-            <Button x:Name="ProofreadButton" Click="OnProofreadClick" Content="AI 校对" Grid.Column="9" IsEnabled="False" />
-            <Button x:Name="RebuildButton" Click="OnRebuildClick" Content="重建页面" Grid.Column="10" IsEnabled="False"
+            <!-- The production row: these four act on the whole task rather than on the
+                 row under the cursor, so they sit apart from the review buttons. -->
+            <Button x:Name="AutoButton" Click="OnAutoOcrClick" Content="自动识别" Grid.Row="1" Grid.Column="0" IsEnabled="False" />
+            <Button x:Name="ProofreadButton" Click="OnProofreadClick" Content="AI 校对" Grid.Row="1" Grid.Column="1" IsEnabled="False" />
+            <Button x:Name="RebuildButton" Click="OnRebuildClick" Content="重建页面" Grid.Row="1" Grid.Column="2" IsEnabled="False"
                     ToolTipService.ToolTip="用另一种页模式重新生成页面（页模式决定每页槽数，不能就地更改）" />
-            <Button x:Name="ExportButton" Click="OnExportClick" Content="导出 SRT" Grid.Column="11" IsEnabled="False">
+            <!-- The endpoint and the key are machine settings, not task settings; without a
+                 place to keep them every film asks for the same credentials again. -->
+            <Button x:Name="SettingsButton" Click="OnSettingsClick" Content="设置"
+                    Grid.Row="1" Grid.Column="5"
+                    ToolTipService.ToolTip="接口地址、模型名与 API 密钥；密钥用当前账户加密后保存在数据目录" />
+            <Button x:Name="ExportButton" Click="OnExportClick" Content="导出 SRT" Grid.Row="1" Grid.Column="6" IsEnabled="False">
                 <Button.KeyboardAccelerators>
                     <KeyboardAccelerator Modifiers="Control" Key="E" />
                 </Button.KeyboardAccelerators>
@@ -128,7 +135,12 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
+                    <!-- A crop keeps the subtitle's own colours: white glyphs on a transparent
+                         background. On the light page background that reads as almost nothing,
+                         which looks like a truncated capture. Subtitles are white-on-dark by
+                         nature, so the preview pane is dark in both themes. -->
                     <ScrollViewer x:Name="ImageScroller" Grid.Row="0"
+                                  Background="#FF1B1B1B"
                                   HorizontalScrollBarVisibility="Auto"
                                   VerticalScrollBarVisibility="Auto" ZoomMode="Disabled">
                         <!-- Uniform with a cap set per image in code-behind: a short strip

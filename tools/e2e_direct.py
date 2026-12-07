@@ -91,7 +91,8 @@ print("init:", json.dumps(call("initialize", {})["result"]["serverInfo"]))
 send("notifications/initialized")
 
 sample = os.path.join(REPO, "SUPaa", "千惊万险 Sorcerer (1977).sup")
-created = tool("supocr_create_task", {"path": sample, "taskId": "direct-doc", "pageMode": "document"})
+created = tool("supocr_create_task",
+               {"path": sample, "taskId": "direct-doc", "pageMode": "document", "allowOverwrite": True})
 print("create:", json.dumps(created, ensure_ascii=False))
 task_id = created["taskId"]
 

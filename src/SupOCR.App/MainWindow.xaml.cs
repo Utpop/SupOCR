@@ -47,6 +47,15 @@ public sealed class ReviewRow
 public sealed partial class MainWindow : Window
 {
     private readonly TaskService _service;
+
+    /// <summary>
+    /// Endpoint, model and key for the two optional channels, kept between runs. Read once at
+    /// construction so a dialog can be filled from it instead of asking for the same
+    /// credentials for every film.
+    /// </summary>
+    private readonly ApiSettingsStore _settingsStore;
+    private ApiSettings _settings;
+
     private TaskDocument? _task;
     private List<ReviewItem> _allItems = new();
     private readonly ObservableCollection<ReviewRow> _rows = new();
@@ -68,6 +77,12 @@ public sealed partial class MainWindow : Window
         App.Log("ctor:tasks=" + tasksRoot);
 
         _service = new TaskService(new TaskStore(tasksRoot));
+
+        // Settings live beside the task store, not in the per-user profile: the tool is
+        // portable and its data root is already the thing the user chose.
+        _settingsStore = new ApiSettingsStore(Path.GetDirectoryName(tasksRoot) ?? tasksRoot);
+        _settings = _settingsStore.Load();
+        App.Log("ctor:settings=" + _settingsStore.FilePath);
         ItemList.ItemsSource = _rows;
         Title = "SupOCR - SUP/PGS 字幕 OCR";
 
@@ -581,12 +596,12 @@ public sealed partial class MainWindow : Window
 
     private void ShowImage(string eventId)
     {
-        if (_task is null) { PreviewImage.Source = null; return; }
+        if (_task is null) { ClearImage(); return; }
 
         var record = _task.Events.FirstOrDefault(ev => ev.EventId == eventId);
         if (record?.CropPath is null)
         {
-            PreviewImage.Source = null;
+            ClearImage();
             ImageInfoText.Text = "无图片";
             return;
         }
@@ -594,7 +609,7 @@ public sealed partial class MainWindow : Window
         var full = Path.Combine(_task.WorkDirectory, record.CropPath.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(full))
         {
-            PreviewImage.Source = null;
+            ClearImage();
             ImageInfoText.Text = "图片缺失";
             return;
         }
@@ -603,6 +618,19 @@ public sealed partial class MainWindow : Window
         ImageInfoText.Text = record.CropWidth + "x" + record.CropHeight + " 原始字幕图";
 
         FitPreview(record.CropWidth, record.CropHeight);
+    }
+
+    /// <summary>
+    /// Drops the preview and the crop size the zoom rule was fitted to.
+    ///
+    /// Keeping the old size means a row with no image inherits the previous crop's caps, so
+    /// the next real crop is fitted against a pane size that belonged to a different image.
+    /// </summary>
+    private void ClearImage()
+    {
+        PreviewImage.Source = null;
+        _cropWidth = 0;
+        _cropHeight = 0;
     }
 
     /// <summary>
@@ -777,16 +805,19 @@ public sealed partial class MainWindow : Window
     {
         if (_task is null) return;
 
+        var saved = _settings;
+
         var endpointBox = new TextBox
         {
             Header = "接口地址",
-            Text = "https://api.deepseek.com/v1/tools/ocr",
+            Text = saved.Document.Endpoint,
             PlaceholderText = "https://api.deepseek.com/v1/tools/ocr",
         };
 
         var keyBox = new PasswordBox
         {
             Header = "API 密钥",
+            Password = saved.Document.ApiKey,
             PlaceholderText = "Bearer token",
         };
 
@@ -800,10 +831,25 @@ public sealed partial class MainWindow : Window
         var modelBox = new TextBox
         {
             Header = "模型名（仅聊天视觉模型通道使用）",
+            Text = saved.Chat.Model,
             PlaceholderText = "例如 gpt-4o-mini",
             IsEnabled = false,
         };
-        modeBox.SelectionChanged += (_, _) => modelBox.IsEnabled = modeBox.SelectedIndex == 1;
+
+        // Switching the channel has to swap the endpoint and the key with it: the document
+        // endpoint is a fixed path and the chat endpoint is the user's own, so carrying one
+        // channel's address into the other produces a request the server answers with 404.
+        modeBox.SelectionChanged += (_, _) =>
+        {
+            bool chat = modeBox.SelectedIndex == 1;
+            modelBox.IsEnabled = chat;
+
+            string wantedEndpoint = chat ? saved.Chat.Endpoint : saved.Document.Endpoint;
+            string wantedKey = chat ? saved.Chat.ApiKey : saved.Document.ApiKey;
+
+            if (wantedEndpoint.Length > 0) endpointBox.Text = wantedEndpoint;
+            keyBox.Password = wantedKey;
+        };
 
         var limitBox = new NumberBox
         {
@@ -857,6 +903,22 @@ public sealed partial class MainWindow : Window
             StatusText.Text = "聊天视觉模型通道需要模型名，未发起任何请求";
             return;
         }
+
+        // Saved only after the values passed validation, so a typo is not written to disk as
+        // the default for every later run.
+        if (documentMode)
+        {
+            _settings.Document.Endpoint = endpoint.Length == 0 ? _settings.Document.Endpoint : endpoint;
+            _settings.Document.ApiKey = apiKey;
+        }
+        else
+        {
+            _settings.Chat.Endpoint = endpoint;
+            _settings.Chat.Model = model;
+            _settings.Chat.ApiKey = apiKey;
+        }
+
+        TrySaveSettings();
 
         SupOCR.Ocr.IOcrEngine engine = documentMode
             ? new SupOCR.Ocr.DeepSeekOcrEngine(new SupOCR.Ocr.DeepSeekOcrOptions
@@ -1029,28 +1091,33 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        var saved = _settings.Proofread;
+
         var endpointBox = new TextBox
         {
             Header = "接口地址",
+            Text = saved.Endpoint,
             PlaceholderText = "https://api.example.com/v1/chat/completions",
         };
 
         var modelBox = new TextBox
         {
             Header = "模型名",
+            Text = saved.Model,
             PlaceholderText = "例如 deepseek-chat",
         };
 
         var keyBox = new PasswordBox
         {
             Header = "API 密钥",
+            Password = saved.ApiKey,
             PlaceholderText = "Bearer token",
         };
 
         var batchBox = new NumberBox
         {
             Header = "每次请求行数",
-            Value = 60,
+            Value = saved.BatchSize > 0 ? saved.BatchSize : 60,
             Minimum = 1,
             Maximum = 200,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
@@ -1093,6 +1160,12 @@ public sealed partial class MainWindow : Window
         }
 
         int batch = double.IsNaN(batchBox.Value) || batchBox.Value < 1 ? 60 : (int)batchBox.Value;
+
+        _settings.Proofread.Endpoint = endpoint;
+        _settings.Proofread.Model = model;
+        _settings.Proofread.ApiKey = apiKey;
+        _settings.Proofread.BatchSize = batch;
+        TrySaveSettings();
 
         var engine = new SupOCR.Ocr.OpenAiCompatibleProofreadingEngine(
             new SupOCR.Ocr.ProofreadEngineOptions
@@ -1216,6 +1289,170 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             SetBusy(false, "导出失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Edits the saved endpoint, model and key for both optional channels.
+    ///
+    /// This exists because the two run dialogs asked for the same credentials every time:
+    /// a film is reviewed over hours, the app is closed between sessions, and the key is not
+    /// something a reviewer keeps in their head. One page, three groups, saved once.
+    /// </summary>
+    private async void OnSettingsClick(object sender, RoutedEventArgs e)
+    {
+        var documentEndpoint = new TextBox
+        {
+            Header = "文档 OCR 接口地址",
+            Text = _settings.Document.Endpoint,
+            PlaceholderText = "https://api.deepseek.com/v1/tools/ocr",
+        };
+
+        var documentKey = new PasswordBox
+        {
+            Header = "文档 OCR API 密钥",
+            Password = _settings.Document.ApiKey,
+            PlaceholderText = "按页计费通道的密钥",
+        };
+
+        var chatEndpoint = new TextBox
+        {
+            Header = "聊天视觉模型 接口地址",
+            Text = _settings.Chat.Endpoint,
+            PlaceholderText = "https://api.example.com/v1/chat/completions",
+        };
+
+        var chatModel = new TextBox
+        {
+            Header = "聊天视觉模型 模型名",
+            Text = _settings.Chat.Model,
+            PlaceholderText = "例如 gpt-4o-mini",
+        };
+
+        var chatKey = new PasswordBox
+        {
+            Header = "聊天视觉模型 API 密钥",
+            Password = _settings.Chat.ApiKey,
+            PlaceholderText = "按 token 计费通道的密钥",
+        };
+
+        var proofEndpoint = new TextBox
+        {
+            Header = "AI 校对 接口地址",
+            Text = _settings.Proofread.Endpoint,
+            PlaceholderText = "https://api.example.com/v1/chat/completions",
+        };
+
+        var proofModel = new TextBox
+        {
+            Header = "AI 校对 模型名",
+            Text = _settings.Proofread.Model,
+            PlaceholderText = "例如 deepseek-chat",
+        };
+
+        var proofKey = new PasswordBox
+        {
+            Header = "AI 校对 API 密钥",
+            Password = _settings.Proofread.ApiKey,
+            PlaceholderText = "校对通道的密钥",
+        };
+
+        var proofBatch = new NumberBox
+        {
+            Header = "AI 校对 每次请求行数",
+            Value = _settings.Proofread.BatchSize > 0 ? _settings.Proofread.BatchSize : 60,
+            Minimum = 1,
+            Maximum = 200,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+        };
+
+        var panel = new StackPanel { Spacing = 10, Width = 520 };
+
+        panel.Children.Add(GroupHeader("文档 OCR（按页计费，页面 40 槽）"));
+        panel.Children.Add(documentEndpoint);
+        panel.Children.Add(documentKey);
+
+        panel.Children.Add(GroupHeader("聊天视觉模型（按 token 计费，页面 12 槽）"));
+        panel.Children.Add(chatEndpoint);
+        panel.Children.Add(chatModel);
+        panel.Children.Add(chatKey);
+
+        panel.Children.Add(GroupHeader("AI 校对（读文本，不读图片）"));
+        panel.Children.Add(proofEndpoint);
+        panel.Children.Add(proofModel);
+        panel.Children.Add(proofKey);
+        panel.Children.Add(proofBatch);
+
+        // What the file actually contains, said plainly. A settings page that claims to
+        // encrypt a key and does not is worse than one that never mentions it.
+        panel.Children.Add(new TextBlock
+        {
+            Text = (_settingsStore.CanProtectKeys
+                    ? "密钥用当前 Windows 账户加密后写入："
+                    : "当前账户无法加密，密钥将以明文写入：")
+                 + _settingsStore.FilePath
+                 + "\n换账户或换机器后需要重新填写。留空表示不使用该通道。",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            Opacity = 0.7,
+            IsTextSelectionEnabled = true,
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = "设置",
+            Content = new ScrollViewer { Content = panel, MaxHeight = 560 },
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        _settings.Document.Endpoint = (documentEndpoint.Text ?? string.Empty).Trim();
+        _settings.Document.ApiKey = (documentKey.Password ?? string.Empty).Trim();
+
+        _settings.Chat.Endpoint = (chatEndpoint.Text ?? string.Empty).Trim();
+        _settings.Chat.Model = (chatModel.Text ?? string.Empty).Trim();
+        _settings.Chat.ApiKey = (chatKey.Password ?? string.Empty).Trim();
+
+        _settings.Proofread.Endpoint = (proofEndpoint.Text ?? string.Empty).Trim();
+        _settings.Proofread.Model = (proofModel.Text ?? string.Empty).Trim();
+        _settings.Proofread.ApiKey = (proofKey.Password ?? string.Empty).Trim();
+        _settings.Proofread.BatchSize =
+            double.IsNaN(proofBatch.Value) || proofBatch.Value < 1 ? 60 : (int)proofBatch.Value;
+
+        if (TrySaveSettings())
+            StatusText.Text = "设置已保存 → " + _settingsStore.FilePath;
+    }
+
+    private static TextBlock GroupHeader(string text) => new()
+    {
+        Text = text,
+        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        Margin = new Thickness(0, 6, 0, 0),
+    };
+
+    /// <summary>
+    /// Writes the settings and reports the failure in the status bar instead of throwing.
+    ///
+    /// A failed save must not abort a run that is otherwise ready to start: the credentials
+    /// are in memory either way, and losing them at the next launch is a smaller harm than
+    /// refusing to do the work the user just asked for.
+    /// </summary>
+    private bool TrySaveSettings()
+    {
+        try
+        {
+            _settingsStore.Save(_settings);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            App.Log("settings save failed: " + ex.Message);
+            StatusText.Text = "设置未能保存：" + ex.Message;
+            return false;
         }
     }
 }

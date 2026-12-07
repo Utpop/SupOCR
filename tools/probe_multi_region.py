@@ -52,7 +52,8 @@ call("initialize", {})
 
 sample = os.path.join(REPO, "SUPaa", "怒火救援 Man on Fire (2004).sup")
 created = json.loads(tool("supocr_create_task",
-    {"path": sample, "taskId": "multi", "pageMode": "document"})[0]["text"])["taskId"]
+    {"path": sample, "taskId": "multi", "pageMode": "document",
+     "allowOverwrite": True})[0]["text"])["taskId"]
 
 # Walk pages until one holds two slots for the same event.
 doc_path = os.path.join(DATA, "tasks", created, "task.json")

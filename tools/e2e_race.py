@@ -51,7 +51,8 @@ def start():
 
 first, tool_a = start()
 sample = os.path.join(REPO, "SUPaa", "海上花 (1998).sup")
-created = tool_a("supocr_create_task", {"path": sample, "taskId": "race", "pageMode": "document"})
+created = tool_a("supocr_create_task",
+                 {"path": sample, "taskId": "race", "pageMode": "document", "allowOverwrite": True})
 print("create:", json.dumps(created, ensure_ascii=False))
 
 second, tool_b = start()
