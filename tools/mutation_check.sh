@@ -11,6 +11,14 @@ cd "$REPO"
 
 # This script rewrites source files. Two copies running at once restore each other's files
 # mid-mutation and produce meaningless results, so it refuses to start if another run is live.
+# This script restores src/ with git on exit, so an uncommitted change would be destroyed.
+# It refuses to start on a dirty tree rather than deleting work it did not make.
+if [ -n "$(git status --porcelain -- src)" ]; then
+    echo "src/ has uncommitted changes; commit or stash them before running the mutation check" >&2
+    git status --short -- src >&2
+    exit 1
+fi
+
 LOCK=/tmp/supocr-mutation.lock
 if ! mkdir "$LOCK" 2>/dev/null; then
     echo "another mutation run is in progress ($LOCK); remove it if that is stale" >&2
@@ -19,7 +27,8 @@ fi
 
 cleanup() {
     rm -rf "$LOCK"
-    # Any mutation still applied is restored from git, so a crash cannot leave the tree broken.
+    # Safe because the script refused to start on a dirty tree: everything under src/ was
+    # committed when it began, so git can only undo this script's own mutations.
     git checkout -- src 2>/dev/null
 }
 trap cleanup EXIT
@@ -169,7 +178,13 @@ mutate "cropped object ignores its window" \
     'window.X + (o.Cropped ? o.Crop.X : 0)' \
     '(o.Cropped ? o.Crop.X : window.X)'
 
-# 15. a failed page must not be retried forever within one run
+# 15. a palette update must not become an event of its own
+mutate "palette update becomes an event" \
+    "src/SupOCR.Pgs/PgsDecoder.cs" \
+    'if (pendingPcs.PaletteUpdateOnly)' \
+    'if (false)'
+
+# 16. a failed page must not be retried forever within one run
 mutate "failed page retried forever" \
     "src/SupOCR.Application/OcrRunner.cs" \
     'attempted.Add(page.PageNumber);' \

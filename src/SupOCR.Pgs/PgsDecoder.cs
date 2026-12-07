@@ -120,6 +120,18 @@ public sealed class PgsDecoder
                 {
                     if (pendingPcs is null) break;
 
+                    // A palette update re-colours what is already displayed. It carries no new
+                    // picture, so it is not a new subtitle event; the timeline would otherwise
+                    // gain an event every time a fade stepped its palette.
+                    if (pendingPcs.PaletteUpdateOnly)
+                    {
+                        pendingPcs = null;
+                        pendingObjects.Clear();
+                        pendingWindows = null;
+                        pendingPalette = null;
+                        break;
+                    }
+
                     var set = new DisplaySet
                     {
                         Composition = pendingPcs with
