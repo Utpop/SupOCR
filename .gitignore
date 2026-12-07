@@ -4,6 +4,8 @@ SUPaa/
 # build output
 bin/
 obj/
+__pycache__/
+*.pyc
 *.user
 *.suo
 .vs/
