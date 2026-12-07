@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>supdump</AssemblyName>
+    <RootNamespace>SupDump</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SupOCR.Domain\SupOCR.Domain.csproj" />
+    <ProjectReference Include="..\..\src\SupOCR.Pgs\SupOCR.Pgs.csproj" />
+    <ProjectReference Include="..\..\src\SupOCR.Rendering\SupOCR.Rendering.csproj" />
+  </ItemGroup>
+</Project>
