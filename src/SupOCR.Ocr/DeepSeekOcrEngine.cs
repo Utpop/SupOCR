@@ -156,53 +156,11 @@ public sealed class DeepSeekOcrEngine : IOcrEngine
     private static IReadOnlyList<OcrLine> MapText(string text, OcrPageRequest page, out bool truncated)
     {
         truncated = false;
-        var lines = new List<OcrLine>();
-        var boxes = BoxPattern.Matches(text);
 
-        if (boxes.Count > 0 && page.Slots.Count > 0)
-        {
-            var refs = RefPattern.Matches(text);
+        if (DeepSeekBoxMapper.HasMarkers(text))
+            return DeepSeekBoxMapper.Map(text, page.Height, page.Slots);
 
-            for (int i = 0; i < boxes.Count; i++)
-            {
-                var box = boxes[i];
-                int y1 = int.Parse(box.Groups["y1"].Value);
-                int y2 = int.Parse(box.Groups["y2"].Value);
-                double centre = (y1 + y2) / 2.0;                     // 0..1000 of page height
-                double centrePx = centre / 1000.0 * page.Height;
-
-                var slot = page.Slots.FirstOrDefault(s => centrePx >= s.TopPx && centrePx <= s.BottomPx);
-                if (slot is null) continue;
-
-                // Prefer the ref that precedes this box, which is how the markers are paired.
-                string body = i < refs.Count ? refs[i].Groups["text"].Value.Trim() : string.Empty;
-                if (body.Length == 0) continue;
-
-                lines.Add(new OcrLine(slot.Label, body));
-            }
-
-            // A slot that produced no box may simply hold no text; that is legitimate.
-            return lines;
-        }
-
-        // No coordinates: fall back to order, but only when the counts line up exactly.
-        var plain = text
-            .Replace("\r\n", "\n")
-            .Split('\n')
-            .Select(l => l.Trim())
-            .Where(l => l.Length > 0)
-            .ToList();
-
-        if (page.Slots.Count == 0 || plain.Count != page.Slots.Count)
-        {
-            truncated = plain.Count > page.Slots.Count;
-            return lines;   // refuse: an uneven list cannot be mapped without guessing
-        }
-
-        for (int i = 0; i < plain.Count; i++)
-            lines.Add(new OcrLine(page.Slots[i].Label, plain[i]));
-
-        return lines;
+        return DeepSeekBoxMapper.MapByOrder(text, page.Slots, out truncated);
     }
 
     private static string Trim(string s) => s.Length <= 300 ? s : s[..300] + "...";
