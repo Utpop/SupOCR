@@ -135,7 +135,18 @@ mutate "slot allowed past the canvas bottom" \
     'if (y + slotHeight > o.CanvasHeight) break;' \
     'if (false) break;'
 
-# 11. a failed page must not be retried forever within one run
+# 11. a lease must stay exclusive
+mutate "lease handed out twice" \
+    "src/SupOCR.Application/TaskService.cs" \
+    '(exclude is null || !exclude.Contains(p.PageNumber)) &&' \
+    ''
+
+mutate "submitted page keeps its lease" \
+    "src/SupOCR.Application/TaskService.cs" \
+    'page.LeaseOwner = null;' \
+    ''
+
+# 12. a failed page must not be retried forever within one run
 mutate "failed page retried forever" \
     "src/SupOCR.Application/OcrRunner.cs" \
     'attempted.Add(page.PageNumber);' \
