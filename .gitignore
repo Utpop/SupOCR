@@ -31,3 +31,10 @@ tools/*.png
 # OS noise
 Thumbs.db
 .DS_Store
+
+# scratch dirs written by one-off probe runs
+tools/supdump/out/
+tools/ocr-q/
+batch.json
+rows.tsv
+tools/batch.json
