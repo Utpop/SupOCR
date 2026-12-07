@@ -21,12 +21,14 @@ test host entirely.
 | Merger | consecutive identical frames merge, different text stays apart, repeated text across a gap stays apart, transients are absorbed, similarity tolerance |
 | SRT | timestamp format, sort by time not input order, empty text skipped without consuming a cue number, inverted time, unconfirmed flag, line breaks preserved |
 
-28 tests, all green.
+| Page layout | label never overlaps text, label stays inside its column, sequential labels, text origin past the column, duplicate bitmaps share a slot, layout key and page hash change with the settings |
+
+54 tests, all green.
 
 ## Not covered yet
 
 - Full-file decode assertions (event counts per sample) — currently measured by the CLI,
-  not asserted.
+  not asserted, and the sample media is not in the repository.
 - MCP tool behaviour. Verified by scripted JSON-RPC runs; no automated test.
 - Real agent OCR accuracy: page size, glyph height and label coverage have not been
   measured against a live vision model yet.

@@ -17,7 +17,19 @@ public sealed record PageLayoutOptions
     /// far above the target, and refusing to shrink them wastes a whole page per card.
     /// </summary>
     public double MinScale { get; init; } = 0.3;
+    /// <summary>Width reserved for the printed label column, including its gap.</summary>
     public int LabelColumnWidth { get; init; } = 120;
+
+    /// <summary>
+    /// Glyph size used to draw `#NNN`. Large enough to stay legible after a model-side
+    /// downscale, small enough that four glyphs plus a gap fit the label column.
+    /// At size 28 the cell is 4 px, so `#NNN` spans 8 + 3*24 + 20 = 100 px and leaves
+    /// a 20 px gap before the text origin.
+    /// </summary>
+    public int LabelGlyphSize { get; init; } = 28;
+
+    /// <summary>Gap between the label column and the left edge of the subtitle text.</summary>
+    public int LabelGap { get; init; } = 16;
     public int PaddingTop { get; init; } = 10;
     public int PaddingBottom { get; init; } = 10;
     public int SeparatorThickness { get; init; } = 2;
@@ -28,7 +40,7 @@ public sealed record PageLayoutOptions
     public byte BackgroundB { get; init; } = 26;
 
     /// <summary>Bumped by hand whenever rendering changes; it is part of every page hash.</summary>
-    public int LayoutVersion { get; init; } = 1;
+    public int LayoutVersion { get; init; } = 2;
 
     public string CacheKey()
     {
@@ -36,7 +48,8 @@ public sealed record PageLayoutOptions
         sb.Append(CanvasWidth).Append('|').Append(CanvasHeight).Append('|')
           .Append(GlyphTargetHeight).Append('|').Append(MaxScale.ToString("F2")).Append('|')
           .Append(MinScale.ToString("F2")).Append('|')
-          .Append(LabelColumnWidth).Append('|').Append(MaxSlots).Append('|')
+          .Append(LabelColumnWidth).Append('|').Append(LabelGlyphSize).Append('|')
+          .Append(LabelGap).Append('|').Append(MaxSlots).Append('|')
           .Append(PaddingTop).Append('|').Append(PaddingBottom).Append('|')
           .Append(BackgroundR).Append(',').Append(BackgroundG).Append(',').Append(BackgroundB).Append('|')
           .Append(LayoutVersion);
@@ -159,7 +172,7 @@ public static class PageComposer
         out int consumed)
     {
         consumed = 0;
-        int usableWidth = o.CanvasWidth - o.LabelColumnWidth - 16;
+        int usableWidth = o.CanvasWidth - o.LabelColumnWidth - o.LabelGap - 16;
         int y = o.PaddingTop;
         var placed = new List<PlacedSlot>();
         var scaled = new List<(RegionCrop crop, double scale, int w, int h)>();
@@ -202,14 +215,15 @@ public static class PageComposer
         foreach (var (crop, scale, sw, sh) in scaled)
         {
             slotNumber++;
-            int textX = o.LabelColumnWidth;
+            int textX = o.LabelColumnWidth + o.LabelGap;
             int textY = y + o.PaddingTop;
 
             var resized = Resize(crop.Image, sw, sh);
             Blend(canvas, resized, textX, textY);
 
             var label = $"#{slotNumber:000}";
-            DrawLabel(canvas, label, 8, textY + Math.Max(0, (sh - 40) / 2), 40);
+            int labelY = textY + Math.Max(0, (sh - o.LabelGlyphSize) / 2);
+            DrawLabel(canvas, label, 8, labelY, o.LabelGlyphSize);
 
             int lineY = y + sh + o.PaddingTop + o.PaddingBottom;
             if (lineY < o.CanvasHeight)
@@ -256,7 +270,7 @@ public static class PageComposer
         var canvas = new RgbaImage(o.CanvasWidth, o.CanvasHeight);
         FillBackground(canvas, o);
 
-        int usableWidth = o.CanvasWidth - o.LabelColumnWidth - 16;
+        int usableWidth = o.CanvasWidth - o.LabelColumnWidth - o.LabelGap - 16;
         int usableHeight = o.CanvasHeight - o.PaddingTop * 2 - 60;
 
         double scale = Math.Min((double)usableWidth / crop.Image.Width, (double)usableHeight / crop.Image.Height);
@@ -264,10 +278,10 @@ public static class PageComposer
         int h = Math.Max(1, (int)Math.Round(crop.Image.Height * scale));
 
         var resized = Resize(crop.Image, w, h);
-        int textX = o.LabelColumnWidth;
+        int textX = o.LabelColumnWidth + o.LabelGap;
         int textY = o.PaddingTop + 20;
         Blend(canvas, resized, textX, textY);
-        DrawLabel(canvas, "#001", 8, textY + 10, 40);
+        DrawLabel(canvas, "#001", 8, textY + 10, o.LabelGlyphSize);
 
         var slots = new List<PlacedSlot>
         {
