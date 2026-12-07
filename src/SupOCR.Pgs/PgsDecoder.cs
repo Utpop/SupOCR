@@ -163,6 +163,12 @@ public sealed class PgsDecoder
 
         warnings.AddRange(reader.Warnings);
 
+        if (_unwrapper.WrapCount > 0)
+        {
+            warnings.Add($"Timestamps wrapped {_unwrapper.WrapCount} time(s); the 32-bit 90 kHz "
+                       + "counter covers about 13.25 hours. Unwrapped to a monotonic timeline.");
+        }
+
 
 
         var events = TimelineBuilder.Build(displaySets, videoWidth, videoHeight, frameRate, maxEvents, warnings);

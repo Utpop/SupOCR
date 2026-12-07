@@ -19,9 +19,15 @@ public sealed class SupReader : IDisposable
 
     public IReadOnlyList<string> Warnings => _warnings;
 
+    /// <summary>Backward jumps smaller than this are the normal small drift inside a display set.</summary>
+    private const long BackwardTolerance = 90_000;
+
     public IEnumerable<SupSegment> ReadSegments()
     {
         long offset = 0;
+        long previousPts = -1;
+        int backwardJumps = 0;
+
         while (true)
         {
             int read = ReadFully(_header, 0, HeaderSize);
@@ -70,6 +76,28 @@ public sealed class SupReader : IDisposable
                 continue;
             }
 
+            // Normalise to a signed delta: both are 32-bit counters, so a jump of 54 M is
+            // simply "backwards", not a wrap.
+            if (previousPts >= 0 && pts < previousPts - BackwardTolerance)
+            {
+                backwardJumps++;
+
+                if (backwardJumps <= 3)
+                {
+                    _warnings.Add($"Timestamps go backwards at offset {offset}: "
+                                + $"{previousPts / 90000.0:F3}s to {pts / 90000.0:F3}s. "
+                                + "The stream was probably cut and spliced; check the first cues "
+                                + "of the export against the picture.");
+                }
+                else if (backwardJumps == 4)
+                {
+                    // One note that there are more, rather than a hundred near-identical lines.
+                    _warnings.Add("More backward timestamp jumps follow; only the first three are listed.");
+                }
+            }
+
+            previousPts = pts;
+
             var data = new byte[size];
             int got = ReadFully(data, 0, size);
             if (got != size)
@@ -95,6 +123,7 @@ public sealed class SupReader : IDisposable
             offset += HeaderSize + got;
             if (got != size) yield break;
         }
+
     }
 
     private int ReadFully(byte[] buffer, int offset, int count)

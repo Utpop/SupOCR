@@ -12,6 +12,15 @@ public sealed class PtsUnwrapper
     private long _lastRaw = -1;
     private long _wrapCount;
 
+    /// <summary>
+    /// How many times the 32-bit timestamp counter has wrapped.
+    ///
+    /// Not an error: the format wraps every ~13.25 hours and a long stream legitimately
+    /// crosses it. It is worth reporting, though, because anyone reading a timestamp from
+    /// this file needs to know the clock went round.
+    /// </summary>
+    public long WrapCount => _wrapCount;
+
     public long Unwrap(long raw)
     {
         if (raw is < 0 or >= Wrap)
