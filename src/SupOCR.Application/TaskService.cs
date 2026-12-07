@@ -19,6 +19,15 @@ public sealed record TaskBuildOptions
 
     /// <summary>Write per-event crop PNGs, which the review pane needs.</summary>
     public bool WriteRegionImages { get; init; } = true;
+
+    /// <summary>
+    /// Allow replacing a task that already holds recognised text.
+    ///
+    /// Off by default. The task id comes from the source path, so opening the same file twice
+    /// lands on the same task; before this guard the second import silently discarded every
+    /// OCR row, proposal and human decision, with no prompt and no warning anywhere.
+    /// </summary>
+    public bool AllowOverwrite { get; init; }
 }
 
 public sealed record TaskCreationResult(
@@ -60,6 +69,22 @@ public sealed class TaskService
 
         taskId ??= MakeTaskId(full);
         var workDir = _store.TaskDirectory(taskId);
+
+        if (!options.AllowOverwrite)
+        {
+            var existing = _store.Load(taskId);
+            if (existing is not null)
+            {
+                int kept = existing.Ocr.Count + existing.Manual.Count;
+                throw new InvalidOperationException(
+                    kept > 0
+                        ? $"task {taskId} already holds {existing.Ocr.Count} recognised rows and "
+                          + $"{existing.Manual.Count} human decisions; re-importing would discard them. "
+                          + "Use supocr_rebuild_pages to change the page layout, or pass allowOverwrite to start over."
+                        : $"task {taskId} already exists; pass allowOverwrite to recreate it.");
+            }
+        }
+
         Directory.CreateDirectory(workDir);
 
         var doc = new PgsDecoder().DecodeFile(full);
@@ -553,11 +578,27 @@ public sealed class TaskService
     /// Writes the SRT. With <paramref name="allowUnconfirmed"/> false a row that no human
     /// has decided on is refused rather than silently exported: the whole review model
     /// exists so that unreviewed text cannot pass for reviewed text.
+    ///
+    /// An existing non-empty file at <paramref name="outputPath"/> is not replaced unless
+    /// <paramref name="allowOverwrite"/> is set. Picking a path is the user's decision about
+    /// where a file goes, not permission to destroy what is already there.
     /// </summary>
-    public ExportOutcome ExportSrt(string taskId, string? outputPath = null, bool allowUnconfirmed = true)
+    public ExportOutcome ExportSrt(
+        string taskId,
+        string? outputPath = null,
+        bool allowUnconfirmed = true,
+        bool allowOverwrite = false)
     {
         var doc = GetTask(taskId);
         var items = BuildReviewItems(doc);
+
+        if (!allowOverwrite && outputPath is not null && File.Exists(outputPath))
+        {
+            var info = new FileInfo(outputPath);
+            if (info.Length > 0)
+                throw new InvalidOperationException(
+                    $"{outputPath} already exists ({info.Length} bytes); pass allowOverwrite to replace it");
+        }
 
         if (!allowUnconfirmed)
         {
@@ -600,8 +641,14 @@ public sealed class TaskService
 
         // Compose into the same task directory: the old page images are rewritten, and any
         // page file whose hash is unchanged keeps its bytes.
-        var created = CreateTask(before.SourcePath, taskId,
-            new TaskBuildOptions { Layout = layout, WriteRegionImages = before.Events.Any(e => e.CropPath is not null) });
+        var created = CreateTask(before.SourcePath, taskId, new TaskBuildOptions
+        {
+            Layout = layout,
+            WriteRegionImages = before.Events.Any(e => e.CropPath is not null),
+            // Rebuild is the one caller allowed to replace a task: it snapshots the document
+            // first and restores every row afterwards, which is the whole point of the call.
+            AllowOverwrite = true,
+        });
 
         int kept = 0;
         _store.Update(taskId, doc =>

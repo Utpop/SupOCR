@@ -94,7 +94,7 @@ print("decide:", json.dumps(tool("supocr_update_subtitle",
       {"taskId": task_id, "eventId": first_event, "decision": "edit", "text": "人工确认文本"}), ensure_ascii=False))
 
 out_srt = os.path.join(DATA, "e2e.srt")
-exp = tool("supocr_export_srt", {"taskId": task_id, "outputPath": out_srt})
+exp = tool("supocr_export_srt", {"taskId": task_id, "outputPath": out_srt, "allowOverwrite": True})
 print("export:", json.dumps(exp, ensure_ascii=False))
 print("srt file head:", open(out_srt, encoding="utf-8").read().splitlines()[:8])
 

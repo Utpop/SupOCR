@@ -51,7 +51,8 @@ public sealed class SupServer
                 "page images, so it must match the channel that will read them.",
                 Schema(("path", "string", "Absolute path to the .sup file", true),
                        ("taskId", "string", "Optional explicit task id", false),
-                       ("pageMode", "string", "agent | document | compact, default agent", false))),
+                       ("pageMode", "string", "agent | document | compact, default agent", false),
+                       ("allowOverwrite", "boolean", "Discard an existing task's text, default false", false))),
 
             Tool("supocr_list_tasks",
                 "List tasks with page and review progress.",
@@ -167,7 +168,8 @@ public sealed class SupServer
                 Schema(("taskId", "string", "Task id", true),
                        ("outputPath", "string", "Explicit .srt path", false),
                        ("preview", "boolean", "Return the SRT text instead of writing", false),
-                       ("allowUnconfirmed", "boolean", "Default true; false refuses unreviewed rows", false))),
+                       ("allowUnconfirmed", "boolean", "Default true; false refuses unreviewed rows", false),
+                       ("allowOverwrite", "boolean", "Replace an existing file, default false", false))),
 
             Tool("supocr_delete_task",
                 "Remove a task directory, including its composed pages and region crops.",
@@ -281,7 +283,10 @@ public sealed class SupServer
             ?? throw new InvalidOperationException(
                 $"unknown pageMode: {pageMode}; use agent, document or compact");
 
-        var result = _service.CreateTask(path, taskId, new TaskBuildOptions { Layout = layout });
+        bool allowOverwrite = args["allowOverwrite"]?.GetValue<bool>() ?? false;
+
+        var result = _service.CreateTask(path, taskId,
+            new TaskBuildOptions { Layout = layout, AllowOverwrite = allowOverwrite });
 
         return Text(new JsonObject
         {
@@ -695,7 +700,8 @@ public sealed class SupServer
         }
 
         bool allowUnconfirmed = args["allowUnconfirmed"]?.GetValue<bool>() ?? true;
-        var outcome = _service.ExportSrt(taskId, ArgString(args, "outputPath"), allowUnconfirmed);
+        bool allowOverwrite = args["allowOverwrite"]?.GetValue<bool>() ?? false;
+        var outcome = _service.ExportSrt(taskId, ArgString(args, "outputPath"), allowUnconfirmed, allowOverwrite);
 
         return Text(new JsonObject
         {

@@ -1151,7 +1151,8 @@ public sealed partial class MainWindow : Window
 
             try
             {
-                var outcome = _service.ExportSrt(_task.TaskId, file.Path, allowUnconfirmed);
+                var outcome = _service.ExportSrt(_task.TaskId, file.Path, allowUnconfirmed,
+                    allowOverwrite: true);
                 SetBusy(false, $"已导出 {outcome.Cues} 条（跳过 {outcome.Skipped} 条无文本）→ {outcome.Path}");
             }
             catch (Exception ex)
@@ -1163,7 +1164,8 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            var outcome = _service.ExportSrt(_task.TaskId, file.Path, allowUnconfirmed: true);
+            var outcome = _service.ExportSrt(_task.TaskId, file.Path,
+                allowUnconfirmed: true, allowOverwrite: true);
             SetBusy(false, $"已导出 {outcome.Cues} 条 → {outcome.Path}");
         }
         catch (Exception ex)
