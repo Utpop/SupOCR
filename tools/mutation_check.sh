@@ -163,7 +163,13 @@ mutate "studio range not expanded" \
     'double yy = y is >= 16 and <= 235 ? (y - 16) * 255.0 / 219.0 : y;' \
     'double yy = y;'
 
-# 14. a failed page must not be retried forever within one run
+# 14. a cropped object must be offset from its window
+mutate "cropped object ignores its window" \
+    "src/SupOCR.Pgs/PgsCompositionObject.cs" \
+    'window.X + (o.Cropped ? o.Crop.X : 0)' \
+    '(o.Cropped ? o.Crop.X : window.X)'
+
+# 15. a failed page must not be retried forever within one run
 mutate "failed page retried forever" \
     "src/SupOCR.Application/OcrRunner.cs" \
     'attempted.Add(page.PageNumber);' \

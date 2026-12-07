@@ -1,6 +1,6 @@
 # Proving the tests can fail
 
-Nineteen invariants, each broken on purpose, each required to fail the suite.
+Twenty invariants, each broken on purpose, each required to fail the suite.
 
 A test that passes when the behaviour it describes is broken is worse than no test: it buys
 false confidence and hides the regression it was written for. `tools/mutation_check.sh`
@@ -33,6 +33,7 @@ bash tools/mutation_check.sh
 | let an RLE run overflow its row | decoded pixels must stay inside the object |
 | swap Cr and Cb | red text must stay red |
 | skip the studio-range expansion | white text must not composite as grey |
+| place a cropped object absolutely | the window origin must still apply |
 
 ## The colour pair is the instructive one
 
