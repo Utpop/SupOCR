@@ -40,3 +40,19 @@ naming the limitation, rather than a misleading "parse error".
 
 `JsonRpcChannelTests` pins each case, including that reading continues after a bad frame:
 one rejected line must not consume the rest of the stream.
+
+## Bytes that are not valid UTF-8
+
+`StreamReader` replaces undecodable bytes with U+FFFD instead of throwing, so a corrupt frame
+arrives as a valid-looking one with invented characters inside. A frame containing the
+replacement character is now answered with `-32700` and the reason, because what would be
+acted on is not what the sender sent.
+
+```
+invalid UTF-8 in a string      ERROR -32700: parse error: the frame contains bytes that are not valid UTF-8
+raw invalid bytes as a frame   ERROR -32700: parse error: a frame must be a single JSON object
+tools/list after invalid bytes OK (15 tools)
+```
+
+Valid UTF-8 Chinese text passes through untouched, which the encoding test asserts separately
+so the guard cannot quietly start rejecting legitimate content.

@@ -50,7 +50,15 @@ public sealed class JsonRpcChannel
                 return ProtocolError(-32700, "parse error: a frame must be a single JSON object");
             }
 
-            if (node is JsonObject obj) return obj;
+            if (node is JsonObject obj)
+            {
+                // A replacement character means the reader had to invent bytes: the frame as
+                // parsed is not what was sent, and answering it would act on corrupted input.
+                if (line.Contains('\uFFFD'))
+                    return ProtocolError(-32700, "parse error: the frame contains bytes that are not valid UTF-8");
+
+                return obj;
+            }
 
             // JSON, but not a request: -32600. A batch array is legal JSON-RPC, which this
             // server does not implement, so saying so is more useful than "parse error".
