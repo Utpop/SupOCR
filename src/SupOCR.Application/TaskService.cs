@@ -312,6 +312,15 @@ public sealed class TaskService
                     continue;
                 }
 
+                // Whitespace is not a transcription. Storing it would mark the row as read
+                // and hide it behind an "accepted" count while the export still has nothing
+                // to write.
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    rejected.Add(label);
+                    continue;
+                }
+
                 doc.Ocr[OcrRecord.Key(slot.EventId, slot.RegionIndex)] = new OcrRecord
                 {
                     EventId = slot.EventId,
@@ -329,9 +338,25 @@ public sealed class TaskService
             // Aliased events share this page's bitmap: copy the text instead of re-reading it.
             int aliasFilled = FillAliases(doc);
 
-            page.State = PageState.Submitted;
-            page.LeaseOwner = null;
-            page.LeaseExpiresAt = null;
+            // A page that produced nothing usable stays pending. Marking it Submitted made the
+            // task report "no pages left" while every row on it was still empty, so the work
+            // disappeared from the queue without ever being done.
+            bool anyText = page.Slots.Any(s =>
+                doc.Ocr.TryGetValue(OcrRecord.Key(s.EventId, s.RegionIndex), out var rec) &&
+                !string.IsNullOrWhiteSpace(rec.Text));
+
+            if (anyText)
+            {
+                page.State = PageState.Submitted;
+                page.LeaseOwner = null;
+                page.LeaseExpiresAt = null;
+            }
+            else
+            {
+                page.State = PageState.Pending;
+                page.LeaseOwner = null;
+                page.LeaseExpiresAt = null;
+            }
 
             return new SubmitOutcome(pageNumber, accepted.Count, rejected, aliasFilled, doc.Pages.Count(p => p.State == PageState.Pending));
         });

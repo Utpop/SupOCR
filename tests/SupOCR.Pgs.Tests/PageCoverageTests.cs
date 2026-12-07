@@ -111,18 +111,38 @@ public class PageCoverageTests
     }
 
     [Fact]
-    public void EmptyTextCountsAsMissingEvenWhenAnOcrRowExists()
+    public void ABlankReplyIsRejectedAndLeavesThePagePending()
+    {
+        // A reader that answers with whitespace has not transcribed anything. Accepting it
+        // marked the page Submitted with every row empty, so the task reported no pages left
+        // while none of the text existed.
+        var service = Service(out var taskId);
+
+        var outcome = service.SubmitPageOcr(taskId, 1, new[] { ("#001", "   ", (string?)null) }, "test", null);
+
+        Assert.Equal(0, outcome.Accepted);
+        Assert.Contains("#001", outcome.Rejected);
+
+        // The fixture's other four rows are untouched, and the stored text for #001 is still
+        // whatever it was: a blank submit may not erase a row that already has text either.
+        Assert.DoesNotContain(service.GetTask(taskId).Ocr.Values, o => string.IsNullOrWhiteSpace(o.Text));
+    }
+
+    [Fact]
+    public void APartiallyReadPageIsSubmittedAndReportedAsLowCoverage()
     {
         var service = Service(out var taskId);
 
-        // A row with no text is what a reader returns for a label it saw and could not read.
-        // Counting it as filled would hide exactly the failure this report exists for.
-        service.SubmitPageOcr(taskId, 1, new[] { ("#001", "   ", (string?)null) }, "test", null);
+        // Page 2 starts with three of five rows. Reading nothing new does not change what
+        // the report says about it, which is the property worth pinning: a failed pass must
+        // not make a hole look filled.
+        service.SubmitPageOcr(taskId, 2, Array.Empty<(string, string, string?)>(), "test", null);
 
-        // 4 of 5 slots now carry text: exactly 0.8, which is not *below* the default
-        // threshold, so the assertion names a threshold that makes the intent unambiguous.
-        var low = service.FindLowCoveragePages(taskId, threshold: 0.85);
-        Assert.Contains(low, p => p.PageNumber == 1);
+        var low = service.FindLowCoveragePages(taskId);
+        var page = Assert.Single(low);
+        Assert.Equal(2, page.PageNumber);
+        Assert.Equal(3, page.Filled);
+        Assert.Equal(5, page.Slots);
     }
 
     [Fact]

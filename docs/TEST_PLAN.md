@@ -39,9 +39,9 @@ test host entirely.
 | Alias fill | a duplicate inherits the matching block, not the first one; a three-part legacy target still resolves |
 | Proofreading regions | both blocks are sent and stored separately, OCR text is never rewritten |
 | Concurrent writes | two stores updating one task keep every write, no temp files are left behind, a throwing update still releases the lock |
-| Data safety | re-import is refused and names what would be lost, explicit overwrite still works, export will not replace a non-empty file, an empty one is fine |
+| Data safety | re-import is refused and names what would be lost, explicit overwrite still works, export will not replace a non-empty file, an empty one is fine, a blank reply is rejected and leaves the page pending |
 
-155 tests, all green.
+156 tests, all green.
 
 ## Not covered yet
 

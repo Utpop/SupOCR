@@ -41,3 +41,25 @@ nothing to lose.
 
 Both guards are covered by tests (`ReimportGuardTests`, `ExportOverwriteTests`), including the
 case that matters most: after a refusal, the original data is still intact.
+
+## A page that came back empty
+
+A reader that returns nothing usable is the most common real failure: prose instead of the
+requested rows, an output limit, or a page it simply could not read. Two things were wrong.
+
+**Whitespace was accepted as text.** A row of spaces counted as a transcription, so
+`accepted` reported success while the export had nothing to write. Rejected now.
+
+**A page with no usable rows was still marked Submitted.** That is the worse one: the task
+then reported `pendingPages: 0` and dropped out of the work queue with every row on it still
+empty. Measured before the fix:
+
+```
+no rows at all        accepted=0 rejected=[]                 pendingPages=14 ocrResults=0
+rows with blank text  accepted=3 rejected=[]                 pendingPages=14 ocrResults=3
+unknown labels only   accepted=0 rejected=['#900']           pendingPages=14 ocrResults=3
+```
+
+A page now stays Pending unless at least one of its slots carries non-blank text, so an
+unreadable page keeps coming back until it is actually read. After the fix all three cases
+leave `pendingPages=15` and `ocrResults=0`: nothing was consumed.
