@@ -1,5 +1,7 @@
 # Proving the tests can fail
 
+Fourteen invariants, each broken on purpose, each required to fail the suite.
+
 A test that passes when the behaviour it describes is broken is worse than no test: it buys
 false confidence and hides the regression it was written for. `tools/mutation_check.sh`
 breaks each invariant on purpose, runs the suite, and requires a failure.
@@ -24,6 +26,8 @@ bash tools/mutation_check.sh
 | accept a wrong string type | `40` is not `"document"` |
 | retry a failed page inside one run | one broken page must not consume the budget |
 | export regions separately | two blocks are one cue |
+| do not shrink an oversized slot | a wide region must be scaled to fit |
+| allow a slot past the canvas bottom | nothing may leave the canvas |
 
 ## What it found
 

@@ -124,7 +124,18 @@ mutate "wrong string type accepted" \
     'if (node is JsonValue value && value.TryGetValue<string>(out var text)) return text;' \
     'if (true) return null;'
 
-# 10. a failed page must not be retried forever within one run
+# 10. layout must keep every slot inside the canvas
+mutate "oversized slot not shrunk" \
+    "src/SupOCR.Rendering/PageComposer.cs" \
+    'if (w > usableWidth)' \
+    'if (false)'
+
+mutate "slot allowed past the canvas bottom" \
+    "src/SupOCR.Rendering/PageComposer.cs" \
+    'if (y + slotHeight > o.CanvasHeight) break;' \
+    'if (false) break;'
+
+# 11. a failed page must not be retried forever within one run
 mutate "failed page retried forever" \
     "src/SupOCR.Application/OcrRunner.cs" \
     'attempted.Add(page.PageNumber);' \
