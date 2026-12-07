@@ -14,7 +14,14 @@ public sealed class ReviewRow
     public ReviewItem Item { get; set; } = null!;
     public int Index { get; set; }
 
-    public string IndexText => Index.ToString("0000");
+    /// <summary>
+    /// List position, plus which block of the event this row is. An event that holds a top
+    /// note and a dialogue line appears twice, and without this suffix the two rows read as
+    /// duplicates of each other.
+    /// </summary>
+    public string IndexText => Item is null || Item.RegionIndex == 0
+        ? Index.ToString("0000")
+        : Index.ToString("0000") + "." + Item.RegionIndex;
 
     public string Preview => Item is null || string.IsNullOrEmpty(Item.EffectiveText)
         ? "(空)"
@@ -78,6 +85,10 @@ public sealed partial class MainWindow : Window
             App.Log("SetIcon failed: " + ex.Message);
         }
 
+        // Logged so a blank window can be attributed: if the log stops after this line the
+        // problem is in the XAML load, not in a later handler.
+        App.Log("ctor:icon-done");
+
         // Ctrl+Up / Ctrl+Down walk the list without leaving the text box focus.
         ItemList.KeyboardAccelerators[0].Invoked += (_, e) => { MoveSelection(1); e.Handled = true; };
         ItemList.KeyboardAccelerators[1].Invoked += (_, e) => { MoveSelection(-1); e.Handled = true; };
@@ -89,7 +100,22 @@ public sealed partial class MainWindow : Window
         Activated += OnFirstActivated;
         RootGrid.Loaded += (_, _) =>
         {
-            FitToScreen();
+            // Resizing the window from Loaded races the first composition: the app ends up
+            // with a complete element tree -- UI Automation finds and even rects every
+            // button -- while the client area paints blank, because the swap chain was
+            // resized before it had produced a frame. Deferring by one dispatcher turn lets
+            // the first frame land, and the resize then composites normally.
+            if (Environment.GetEnvironmentVariable("SUPOCR_NO_FIT") == "1")
+            {
+                App.Log("FitToScreen skipped by SUPOCR_NO_FIT");
+            }
+            else
+            {
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                            FitToScreen();
+                });
+            }
             var size = AppWindow.Size;
             App.Log($"layout: app-window={size.Width}x{size.Height} root={RootGrid.ActualWidth}x{RootGrid.ActualHeight} scale={RootGrid.XamlRoot?.RasterizationScale}");
         };
@@ -544,17 +570,17 @@ public sealed partial class MainWindow : Window
         double naturalWidth = _cropWidth / raster;
         double naturalHeight = _cropHeight / raster;
 
-        // The pane, not the image, decides the ceiling. Capping the image at its own size
-        // let a wide crop overflow the pane and be clipped, which reads exactly like a
-        // truncated subtitle even though the crop underneath is complete.
+        // Bounded, never assigned. An explicit Width/Height makes the image's desired size
+        // drive the star-sized column, which widens the pane, which enlarges the image
+        // again; the loop ends with the content pushed outside the window. Max bounds cannot
+        // feed back, and Uniform plus these caps still fits the crop inside the pane.
         double paneWidth = ImageScroller.ActualWidth > 48 ? ImageScroller.ActualWidth - 40 : naturalWidth;
         double paneHeight = ImageScroller.ActualHeight > 48 ? ImageScroller.ActualHeight - 40 : naturalHeight;
 
-        double fit = Math.Min(paneWidth / naturalWidth, paneHeight / naturalHeight);
-        double zoom = Math.Min(fit, MaxEnlargement);
-
-        PreviewImage.Width = Math.Max(1, naturalWidth * zoom);
-        PreviewImage.Height = Math.Max(1, naturalHeight * zoom);
+        PreviewImage.MaxWidth = Math.Max(1, Math.Min(naturalWidth * MaxEnlargement, paneWidth));
+        PreviewImage.MaxHeight = Math.Max(1, Math.Min(naturalHeight * MaxEnlargement, paneHeight));
+        PreviewImage.Width = double.NaN;
+        PreviewImage.Height = double.NaN;
     }
 
     private static string Format(long pts)
@@ -571,7 +597,10 @@ public sealed partial class MainWindow : Window
     private void OnSaveTextClick(object sender, RoutedEventArgs e)
     {
         if (_task is null || _current is null) return;
-        _service.ApplyReviewDecision(_task.TaskId, _current.Item.EventId,
+
+        // The region index is what separates the two blocks of a two-block event; without it
+        // an edit on the bottom line would land on the top one.
+        _service.ApplyReviewDecision(_task.TaskId, _current.Item.EventId, _current.Item.RegionIndex,
             new ReviewDecision(ReviewDecisionKind.Edit, FinalBox.Text));
         RefreshCurrent(_current.Item.EventId, ItemList.SelectedIndex);
     }
@@ -579,7 +608,7 @@ public sealed partial class MainWindow : Window
     private void OnResetTextClick(object sender, RoutedEventArgs e)
     {
         if (_task is null || _current is null) return;
-        _service.ApplyReviewDecision(_task.TaskId, _current.Item.EventId,
+        _service.ApplyReviewDecision(_task.TaskId, _current.Item.EventId, _current.Item.RegionIndex,
             new ReviewDecision(ReviewDecisionKind.Reset));
         RefreshCurrent(_current.Item.EventId, ItemList.SelectedIndex);
     }
@@ -603,7 +632,7 @@ public sealed partial class MainWindow : Window
         }
 
         var eventId = _current.Item.EventId;
-        _service.ApplyReviewDecision(_task.TaskId, eventId,
+        _service.ApplyReviewDecision(_task.TaskId, eventId, _current.Item.RegionIndex,
             new ReviewDecision(ReviewDecisionKind.Edit, text));
         RefreshCurrent(eventId, ItemList.SelectedIndex);
     }
@@ -613,7 +642,8 @@ public sealed partial class MainWindow : Window
         if (_task is null || _current is null) return;
 
         var eventId = _current.Item.EventId;
-        _service.ApplyReviewDecision(_task.TaskId, eventId, new ReviewDecision(ReviewDecisionKind.Accept));
+        _service.ApplyReviewDecision(_task.TaskId, eventId, _current.Item.RegionIndex,
+            new ReviewDecision(ReviewDecisionKind.Accept));
 
         int index = ItemList.SelectedIndex;
         RefreshCurrent(eventId, index);
@@ -622,7 +652,7 @@ public sealed partial class MainWindow : Window
     private void OnRejectClick(object sender, RoutedEventArgs e)
     {
         if (_task is null || _current is null) return;
-        _service.ApplyReviewDecision(_task.TaskId, _current.Item.EventId,
+        _service.ApplyReviewDecision(_task.TaskId, _current.Item.EventId, _current.Item.RegionIndex,
             new ReviewDecision(ReviewDecisionKind.Reject));
         RefreshCurrent(_current.Item.EventId, ItemList.SelectedIndex);
     }

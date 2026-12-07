@@ -1,0 +1,53 @@
+# One event, several visual blocks
+
+A subtitle event is one composition, but a composition can hold more than one text block: a
+top note above a dialogue line, or a sign beside a speaker's line. `RegionExtractor` splits
+them so OCR sees two pictures instead of one stretched rectangle, and from that point on
+every layer has to carry a region index.
+
+Most of them did not, and the failure was silent.
+
+## What was wrong
+
+| Layer | Before | Symptom |
+|---|---|---|
+| `TaskDocument.Ocr` | keyed by event id | the second block overwrote the first: a line of the subtitle vanished with no error |
+| review rows | one per event | the second block was unreachable in the UI |
+| review decisions | keyed by event id | confirming the bottom line confirmed the top one |
+| export | one row per review row | two cues at the same timestamp, in the preview as well |
+| page coverage | counted events | a two-block event looked fully read when only one block had text |
+
+Measured on 怒火救援: 2917 regions across 2692 events, so roughly 225 events carry two blocks
+and every one of them lost a line.
+
+## The fix
+
+`OcrRecord.Key(eventId, regionIndex)` returns the plain event id for region 0 and
+`eventId^N` above it, so a task written before this change still loads and its single-block
+rows still match. Everything else follows that key:
+
+- `SubmitPageOcr` keys by `slot.RegionIndex`
+- `BuildReviewItemsFor` emits one row per region, read from the page rather than from the OCR
+  rows, so the row count is right before anything has been recognised
+- decisions, suggestions and the anti-aliasing alias fill use the same key
+- `BuildFinalLines` groups rows by event and joins them top block first into one cue
+- coverage counts slots, not events
+
+## Verified
+
+```bash
+python -u tools/probe_multi_region.py
+```
+
+Finds a real two-block event in 怒火救援, submits both labels, then checks the stored rows,
+the review rows and the exported cue:
+
+```
+page 1: event e9d3c7b30abb52f7 has 2 regions
+ocr rows for that event: 2 -> ["区域0的文字", "区域1的文字"]
+review rows for that event: 2
+exported cue: "1\n00:02:38,617 --> 00:02:44,289\n区域0的文字\n区域1的文字"
+```
+
+`MultiRegionEventTests` pins each layer, including that the preview and the export agree —
+they did not, because the preview built its own cue list and emitted one cue per region.

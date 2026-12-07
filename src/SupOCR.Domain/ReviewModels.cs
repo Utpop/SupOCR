@@ -28,6 +28,17 @@ public enum ReviewState
 public sealed class ReviewItem
 {
     public required string EventId { get; init; }
+
+    /// <summary>
+    /// Which visual block of the event this row carries. Zero for a normal subtitle; a
+    /// non-zero value for the second block of an event that holds two (a top note above a
+    /// dialogue line). Each block is reviewed separately and joined back into one cue.
+    /// </summary>
+    public int RegionIndex { get; init; }
+
+    /// <summary>Stable row key. Region 0 keeps the plain event id for backward compatibility.</summary>
+    public string Key => RegionIndex <= 0 ? EventId : EventId + "^" + RegionIndex;
+
     public required long StartPts { get; init; }
     public required long EndPts { get; init; }
     public required int SourceOrder { get; init; }

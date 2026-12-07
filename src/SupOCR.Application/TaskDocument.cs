@@ -68,12 +68,31 @@ public sealed class OcrRecord
     public string? ModelName { get; init; }
     public string? Uncertain { get; init; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
+
+    /// <summary>
+    /// Which visual block of the event this text came from.
+    ///
+    /// One event can hold a top note and a bottom line as two separate objects. They are
+    /// split so OCR sees them separately, and keying storage by event id alone made the
+    /// second block overwrite the first -- the subtitle silently lost a line.
+    /// </summary>
+    public int RegionIndex { get; init; }
+
+    /// <summary>
+    /// Storage key: event plus region. Region 0 keeps the plain event id so a task written
+    /// before regions were keyed still loads and its single-block rows still match.
+    /// </summary>
+    public static string Key(string eventId, int regionIndex)
+        => regionIndex <= 0 ? eventId : eventId + "^" + regionIndex;
+
+    public static string KeyOf(OcrRecord record) => Key(record.EventId, record.RegionIndex);
 }
 
 public sealed class SuggestionRecord
 {
     public required string EventId { get; init; }
     public required string ProposedText { get; init; }
+    public int RegionIndex { get; init; }
     public string? ChangeReason { get; init; }
     public required string EvidenceType { get; init; }
     public required string EngineName { get; init; }
@@ -85,6 +104,7 @@ public sealed class ManualRecord
 {
     public required string EventId { get; init; }
     public required string FinalText { get; init; }
+    public int RegionIndex { get; init; }
     public required TextOrigin Origin { get; init; }
     public string? Note { get; init; }
     public DateTimeOffset DecidedAt { get; init; } = DateTimeOffset.UtcNow;
@@ -115,4 +135,27 @@ public sealed class TaskDocument
 
     public int PendingPages => Pages.Count(p => p.State == PageState.Pending);
     public int SubmittedPages => Pages.Count(p => p.State == PageState.Submitted);
+
+    /// <summary>
+    /// The region indexes an event actually occupies on its page, in layout order.
+    ///
+    /// This is what says whether an event is one row or two in review. Reading it from the
+    /// page rather than from the OCR rows matters: before a page is recognised there are no
+    /// OCR rows, and the row count has to be right from the start or a reviewer would see
+    /// one row appear out of two.
+    /// </summary>
+    public IReadOnlyList<int> PageSlotsFor(string eventId)
+    {
+        var indexes = new SortedSet<int>();
+
+        foreach (var page in Pages)
+        {
+            foreach (var slot in page.Slots)
+            {
+                if (slot.EventId == eventId) indexes.Add(slot.RegionIndex);
+            }
+        }
+
+        return indexes.ToList();
+    }
 }

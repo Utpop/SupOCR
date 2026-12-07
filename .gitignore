@@ -13,6 +13,11 @@ data/
 out/
 .test-tmp/
 
+# end-to-end scratch stores written by tools/*.py
+.e2e-*/
+tools/agent-pages/
+tools/bad-inputs/
+
 # local tool output
 tools/*.png
 *.log

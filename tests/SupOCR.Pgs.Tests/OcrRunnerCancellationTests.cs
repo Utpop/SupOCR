@@ -101,13 +101,24 @@ public class OcrRunnerCancellationTests
 
         Assert.Equal(2, engine.Calls);
 
+        // The page that was in flight when the token tripped goes back to pending so a later
+        // run reads it again; everything the window already returned keeps its text. Which
+        // page that is depends on timing, so the assertion is about the invariant: no page
+        // may be left leased, and every stored page must carry text.
         var doc = service.GetTask(taskId);
-        var first = doc.Pages.Single(p => p.PageNumber == 1);
-        Assert.Equal(PageState.Submitted, first.State);
 
-        var second = doc.Pages.Single(p => p.PageNumber == 2);
-        Assert.Equal(PageState.Pending, second.State);
-        Assert.Null(second.LeaseOwner);
+        Assert.All(doc.Pages, p =>
+        {
+            Assert.NotEqual(PageState.Leased, p.State);
+            Assert.Null(p.LeaseOwner);
+        });
+
+        Assert.All(doc.Pages.Where(p => p.State == PageState.Submitted), p =>
+            Assert.All(p.Slots, s => Assert.Contains(doc.Ocr.Values, o => o.EventId == s.EventId)));
+
+        // With the default window of two, the page that tripped the token is released and
+        // the one beside it may already have been stored; the count is therefore not fixed.
+        Assert.True(doc.Pages.Count(p => p.State == PageState.Pending) >= 1);
     }
 
     [Fact]

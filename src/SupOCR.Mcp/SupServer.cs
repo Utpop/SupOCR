@@ -121,11 +121,14 @@ public sealed class SupServer
                        ("modelName", "string", "Model label", false))),
 
             Tool("supocr_update_subtitle",
-                "Record a review decision for one event: accept, reject, edit or reset.",
+                "Record a review decision for one region of one event: accept, reject, edit or " +
+                "reset. Only a human decision writes final text. regionIndex defaults to 0, " +
+                "which is the whole subtitle for a normal event.",
                 Schema(("taskId", "string", "Task id", true),
                        ("eventId", "string", "Event id", true),
                        ("decision", "string", "accept | reject | edit | reset", true),
-                       ("text", "string", "Replacement text, required for edit", false))),
+                       ("text", "string", "Replacement text, required for edit", false),
+                       ("regionIndex", "integer", "Which block of the event, default 0", false))),
 
             Tool("supocr_get_status",
                 "Task progress: pages, OCR coverage and review counts.",
@@ -448,6 +451,7 @@ public sealed class SupServer
         var selected = filtered.Skip(offset).Take(limit).Select(i => new JsonObject
         {
             ["eventId"] = i.EventId,
+            ["regionIndex"] = i.RegionIndex,
             ["start"] = Math.Round(i.StartPts / 90000.0, 3),
             ["end"] = Math.Round(i.EndPts / 90000.0, 3),
             ["ocrText"] = i.OcrText,
@@ -517,7 +521,7 @@ public sealed class SupServer
         if (kind == ReviewDecisionKind.Edit && text is null)
             throw new InvalidOperationException("edit requires text");
 
-        _service.ApplyReviewDecision(taskId, eventId, new ReviewDecision(kind, text));
+        _service.ApplyReviewDecision(taskId, eventId, ArgInt(args, "regionIndex", 0), new ReviewDecision(kind, text));
 
         return Text(new JsonObject { ["taskId"] = taskId, ["eventId"] = eventId, ["decision"] = kind.ToString() });
     }

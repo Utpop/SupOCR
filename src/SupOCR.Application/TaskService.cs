@@ -264,22 +264,27 @@ public sealed class TaskService
             var page = doc.Pages.FirstOrDefault(p => p.PageNumber == pageNumber)
                 ?? throw new InvalidOperationException($"page not found: {pageNumber}");
 
-            var byLabel = page.Slots.ToDictionary(s => s.Label, s => s.EventId, StringComparer.OrdinalIgnoreCase);
+            // A page can hold two slots for the SAME event: one subtitle with a top note and
+            // a dialogue line is split into two regions, and both are recognised separately.
+            // Keying by label keeps them apart; keying by event id let the second overwrite
+            // the first, which silently deleted a line of the subtitle.
+            var byLabel = page.Slots.ToDictionary(s => s.Label, s => s, StringComparer.OrdinalIgnoreCase);
             var accepted = new List<string>();
             var rejected = new List<string>();
 
             foreach (var (rawLabel, text, uncertain) in rows)
             {
                 var label = NormaliseLabel(rawLabel);
-                if (!byLabel.TryGetValue(label, out var eventId))
+                if (!byLabel.TryGetValue(label, out var slot))
                 {
                     rejected.Add(label);
                     continue;
                 }
 
-                doc.Ocr[eventId] = new OcrRecord
+                doc.Ocr[OcrRecord.Key(slot.EventId, slot.RegionIndex)] = new OcrRecord
                 {
-                    EventId = eventId,
+                    EventId = slot.EventId,
+                    RegionIndex = slot.RegionIndex,
                     Text = text ?? string.Empty,
                     PageNumber = pageNumber,
                     Label = label,
@@ -315,12 +320,15 @@ public sealed class TaskService
             if (sep <= 0) continue;
             var aliasEventId = key[..sep];
 
-            if (doc.Ocr.ContainsKey(aliasEventId)) continue;
-            if (!doc.Ocr.TryGetValue(sourceEventId, out var source)) continue;
+            // An aliased event shares one bitmap, so it has exactly one region.
+            var aliasKey = OcrRecord.Key(aliasEventId, 0);
+            if (doc.Ocr.ContainsKey(aliasKey)) continue;
+            if (!doc.Ocr.TryGetValue(OcrRecord.Key(sourceEventId, 0), out var source)) continue;
 
-            doc.Ocr[aliasEventId] = new OcrRecord
+            doc.Ocr[aliasKey] = new OcrRecord
             {
                 EventId = aliasEventId,
+                RegionIndex = 0,
                 Text = source.Text,
                 PageNumber = source.PageNumber,
                 Label = source.Label,
@@ -344,7 +352,7 @@ public sealed class TaskService
     {
         _store.Update(taskId, doc =>
         {
-            doc.Suggestions[suggestion.EventId] = suggestion;
+            doc.Suggestions[OcrRecord.Key(suggestion.EventId, suggestion.RegionIndex)] = suggestion;
             return true;
         });
     }
@@ -375,66 +383,100 @@ public sealed class TaskService
         });
     }
 
-    /// <summary>Builds the review view of one event, joining OCR, suggestion and manual text.</summary>
-    public ReviewItem BuildReviewItem(TaskDocument doc, EventRecord evt)
+    /// <summary>
+    /// Builds one review row per visual region of an event.
+    ///
+    /// A normal subtitle is one row. An event that holds two blocks -- a top note above a
+    /// dialogue line -- is two rows, because the two are read separately and one of them
+    /// being wrong should not be hidden by the other being right. The export joins them
+    /// back into a single cue.
+    /// </summary>
+    public IReadOnlyList<ReviewItem> BuildReviewItemsFor(TaskDocument doc, EventRecord evt)
     {
-        var item = new ReviewItem
-        {
-            EventId = evt.EventId,
-            StartPts = evt.StartPts,
-            EndPts = evt.EndPts,
-            SourceOrder = evt.SourceOrder,
-        };
+        var regions = doc.PageSlotsFor(evt.EventId);
 
-        if (doc.Ocr.TryGetValue(evt.EventId, out var ocr))
-        {
-            item.OcrText = ocr.Text;
-            item.UncertainCharacters = ocr.Uncertain;
-            item.State = string.IsNullOrWhiteSpace(ocr.Text) ? ReviewState.OcrFailed
-                : ocr.Uncertain is { Length: > 0 } ? ReviewState.OcrUncertain
-                : ReviewState.Pending;
-        }
-        else
-        {
-            item.State = ReviewState.Pending;
-        }
+        // A task written before region keying exists has exactly one row per event, and may
+        // carry an ocr row under the plain event id; region 0 matches both.
+        if (regions.Count == 0) regions = new List<int> { 0 };
 
-        if (doc.Suggestions.TryGetValue(evt.EventId, out var suggestion))
+        var rows = new List<ReviewItem>(regions.Count);
+
+        foreach (int regionIndex in regions)
         {
-            item.ProposedText = suggestion.ProposedText;
-            item.ChangeReason = suggestion.ChangeReason;
-            item.EvidenceType = suggestion.EvidenceType;
-            if (!string.Equals(suggestion.ProposedText, item.OcrText, StringComparison.Ordinal))
-                item.State = ReviewState.SuggestionProposed;
+            var item = new ReviewItem
+            {
+                EventId = evt.EventId,
+                RegionIndex = regionIndex,
+                StartPts = evt.StartPts,
+                EndPts = evt.EndPts,
+                SourceOrder = evt.SourceOrder,
+            };
+
+            if (doc.Ocr.TryGetValue(OcrRecord.Key(evt.EventId, regionIndex), out var ocr))
+            {
+                item.OcrText = ocr.Text;
+                item.UncertainCharacters = ocr.Uncertain;
+                item.State = string.IsNullOrWhiteSpace(ocr.Text) ? ReviewState.OcrFailed
+                    : ocr.Uncertain is { Length: > 0 } ? ReviewState.OcrUncertain
+                    : ReviewState.Pending;
+            }
             else
-                item.State = ReviewState.NoChange;
+            {
+                item.State = ReviewState.Pending;
+            }
+
+            if (doc.Suggestions.TryGetValue(OcrRecord.Key(evt.EventId, regionIndex), out var suggestion))
+            {
+                item.ProposedText = suggestion.ProposedText;
+                item.ChangeReason = suggestion.ChangeReason;
+                item.EvidenceType = suggestion.EvidenceType;
+                item.State = !string.Equals(suggestion.ProposedText, item.OcrText, StringComparison.Ordinal)
+                    ? ReviewState.SuggestionProposed
+                    : ReviewState.NoChange;
+            }
+
+            if (doc.Manual.TryGetValue(OcrRecord.Key(evt.EventId, regionIndex), out var manual))
+            {
+                item.FinalText = manual.FinalText;
+                item.FinalOrigin = manual.Origin;
+                item.DecidedAt = manual.DecidedAt;
+                item.State = ReviewState.Confirmed;
+            }
+
+            rows.Add(item);
         }
 
-        if (doc.Manual.TryGetValue(evt.EventId, out var manual))
-        {
-            item.FinalText = manual.FinalText;
-            item.FinalOrigin = manual.Origin;
-            item.DecidedAt = manual.DecidedAt;
-            item.State = ReviewState.Confirmed;
-        }
-
-        return item;
+        return rows;
     }
 
     public IReadOnlyList<ReviewItem> BuildReviewItems(TaskDocument doc)
-        => doc.Events.OrderBy(e => e.SourceOrder).Select(e => BuildReviewItem(doc, e)).ToList();
+        => doc.Events
+            .OrderBy(e => e.SourceOrder)
+            .SelectMany(e => BuildReviewItemsFor(doc, e))
+            .ToList();
 
     public ReviewSummary Summarise(string taskId)
         => ReviewSummariser.Summarise(BuildReviewItems(GetTask(taskId)));
 
     /// <summary>Records a human decision. This is the only path that writes final text.</summary>
     public void ApplyReviewDecision(string taskId, string eventId, ReviewDecision decision)
+        => ApplyReviewDecision(taskId, eventId, 0, decision);
+
+    /// <summary>
+    /// Records a human decision for one region of one event.
+    ///
+    /// The decision is stored under the same key the text it refers to uses, so confirming
+    /// the second block of an event cannot overwrite the first block's decision.
+    /// </summary>
+    public void ApplyReviewDecision(string taskId, string eventId, int regionIndex, ReviewDecision decision)
     {
+        var key = OcrRecord.Key(eventId, regionIndex);
+
         _store.Update(taskId, doc =>
         {
             if (decision.Kind == ReviewDecisionKind.Reset)
             {
-                doc.Manual.Remove(eventId);
+                doc.Manual.Remove(key);
                 return true;
             }
 
@@ -445,17 +487,18 @@ public sealed class TaskService
             // decision as soon as the OCR row is rewritten.
             var text = decision.Kind switch
             {
-                ReviewDecisionKind.Accept => doc.Suggestions.TryGetValue(eventId, out var s)
+                ReviewDecisionKind.Accept => doc.Suggestions.TryGetValue(key, out var s)
                     ? s.ProposedText
-                    : doc.Ocr.TryGetValue(eventId, out var accepted) ? accepted.Text : string.Empty,
-                ReviewDecisionKind.Reject => doc.Ocr.TryGetValue(eventId, out var o) ? o.Text : string.Empty,
+                    : doc.Ocr.TryGetValue(key, out var accepted) ? accepted.Text : string.Empty,
+                ReviewDecisionKind.Reject => doc.Ocr.TryGetValue(key, out var o) ? o.Text : string.Empty,
                 ReviewDecisionKind.Edit => decision.Text ?? string.Empty,
                 _ => string.Empty,
             };
 
-            doc.Manual[eventId] = new ManualRecord
+            doc.Manual[key] = new ManualRecord
             {
                 EventId = eventId,
+                RegionIndex = regionIndex,
                 FinalText = text,
                 Origin = TextOrigin.Manual,
                 Note = decision.Note,
@@ -473,17 +516,25 @@ public sealed class TaskService
             int applied = 0;
             foreach (var eventId in eventIds)
             {
-                if (!doc.Suggestions.TryGetValue(eventId, out var suggestion)) continue;
-                doc.Manual[eventId] = new ManualRecord
+                // Accepting an event accepts the proposal of every one of its regions.
+                foreach (var regionIndex in doc.PageSlotsFor(eventId).DefaultIfEmpty(0))
                 {
-                    EventId = eventId,
-                    FinalText = suggestion.ProposedText,
-                    Origin = TextOrigin.Manual,
-                    Note = "bulk-accept",
-                    DecidedAt = DateTimeOffset.UtcNow,
-                };
-                applied++;
+                    var key = OcrRecord.Key(eventId, regionIndex);
+                    if (!doc.Suggestions.TryGetValue(key, out var found)) continue;
+
+                    doc.Manual[key] = new ManualRecord
+                    {
+                        EventId = eventId,
+                        RegionIndex = regionIndex,
+                        FinalText = found.ProposedText,
+                        Origin = TextOrigin.Manual,
+                        Note = "bulk-accept",
+                        DecidedAt = DateTimeOffset.UtcNow,
+                    };
+                    applied++;
+                }
             }
+
             return applied;
         });
     }
@@ -506,30 +557,7 @@ public sealed class TaskService
                     $"{pending} rows have no human decision; confirm them or export with allowUnconfirmed");
         }
 
-        var lines = new List<FinalLine>();
-        int skipped = 0, unconfirmed = 0;
-
-        foreach (var item in items)
-        {
-            var text = item.EffectiveText;
-            if (string.IsNullOrWhiteSpace(text)) { skipped++; continue; }
-            if (!item.IsConfirmed) unconfirmed++;
-
-            lines.Add(new FinalLine(
-                new SubtitleEvent
-                {
-                    EventId = item.EventId,
-                    StartPts = item.StartPts,
-                    EndPts = item.EndPts,
-                    CompositionNumber = 0,
-                    SourceOrder = item.SourceOrder,
-                    State = CompositionState.Normal,
-                    VideoWidth = doc.VideoWidth,
-                    VideoHeight = doc.VideoHeight,
-                },
-                text,
-                item.IsConfirmed));
-        }
+        var (lines, skipped, unconfirmed) = BuildFinalLines(doc, items);
 
         var path = outputPath ?? Path.ChangeExtension(doc.SourcePath, ".srt");
         SrtWriter.Write(path, lines);
@@ -570,12 +598,13 @@ public sealed class TaskService
         {
             var live = doc.Events.Select(e => e.EventId).ToHashSet(StringComparer.Ordinal);
 
-            foreach (var (eventId, ocr) in before.Ocr)
+            foreach (var (key, ocr) in before.Ocr)
             {
-                if (!live.Contains(eventId)) continue;
-                doc.Ocr[eventId] = new OcrRecord
+                if (!live.Contains(ocr.EventId)) continue;
+                doc.Ocr[key] = new OcrRecord
                 {
-                    EventId = eventId,
+                    EventId = ocr.EventId,
+                    RegionIndex = ocr.RegionIndex,
                     Text = ocr.Text,
                     // The page this came from no longer exists; recording the old number
                     // would be a false statement about where the text is.
@@ -620,7 +649,6 @@ public sealed class TaskService
     public IReadOnlyList<PageCoverage> FindLowCoveragePages(string taskId, double threshold = 0.8)
     {
         var doc = GetTask(taskId);
-        var byEvent = doc.Ocr.Values.ToDictionary(o => o.EventId, o => o, StringComparer.Ordinal);
 
         var result = new List<PageCoverage>();
 
@@ -629,7 +657,12 @@ public sealed class TaskService
             int slots = page.Slots.Count;
             if (slots == 0) continue;
 
-            int filled = page.Slots.Count(s => byEvent.ContainsKey(s.EventId) && !string.IsNullOrWhiteSpace(byEvent[s.EventId].Text));
+            // Counted per slot, not per event: a two-region event occupies two slots, and
+            // counting it once would make a half-read page look complete.
+            int filled = page.Slots.Count(s =>
+                doc.Ocr.TryGetValue(OcrRecord.Key(s.EventId, s.RegionIndex), out var ocr) &&
+                !string.IsNullOrWhiteSpace(ocr.Text));
+
             if (filled == 0) continue;
 
             double ratio = (double)filled / slots;
@@ -648,12 +681,13 @@ public sealed class TaskService
     public int CountUnreadPages(string taskId)
     {
         var doc = GetTask(taskId);
-        var withText = doc.Ocr.Values
-            .Where(o => !string.IsNullOrWhiteSpace(o.Text))
-            .Select(o => o.EventId)
+        var withText = doc.Ocr
+            .Where(kv => !string.IsNullOrWhiteSpace(kv.Value.Text))
+            .Select(kv => kv.Key)
             .ToHashSet(StringComparer.Ordinal);
 
-        return doc.Pages.Count(p => p.Slots.Count > 0 && !p.Slots.Any(s => withText.Contains(s.EventId)));
+        return doc.Pages.Count(p => p.Slots.Count > 0 &&
+            !p.Slots.Any(s => withText.Contains(OcrRecord.Key(s.EventId, s.RegionIndex))));
     }
 
     /// <summary>Removes a task and everything it wrote. Used by the task list, not by review.</summary>
@@ -663,27 +697,59 @@ public sealed class TaskService
         _store.Delete(taskId);
     }
 
-    public string PreviewSrt(string taskId)
+    /// <summary>
+    /// Turns review rows into cues.
+    ///
+    /// Shared by export and preview on purpose. The preview is what a reviewer checks before
+    /// writing the file; if it grouped rows differently from the export, the preview would
+    /// be a second, subtly different product — and it was: it emitted each region as its own
+    /// cue, so one two-block subtitle appeared twice at the same timestamp.
+    /// </summary>
+    private static (List<FinalLine> Lines, int Skipped, int Unconfirmed) BuildFinalLines(
+        TaskDocument doc, IReadOnlyList<ReviewItem> items)
     {
-        var doc = GetTask(taskId);
-        var items = BuildReviewItems(doc);
-        var lines = items
-            .Where(i => !string.IsNullOrWhiteSpace(i.EffectiveText))
-            .Select(i => new FinalLine(
+        var lines = new List<FinalLine>();
+        int skipped = 0, unconfirmed = 0;
+
+        // Region rows are joined back into one cue per event, top block first. An event is
+        // one subtitle; the fact that OCR had to see its two blocks separately is an
+        // implementation detail of reading, not something the viewer should see as two cues
+        // in the same instant.
+        foreach (var group in items.GroupBy(i => i.EventId))
+        {
+            var parts = group.OrderBy(i => i.RegionIndex).ToList();
+            var joined = string.Join("\n", parts.Select(p => p.EffectiveText.TrimEnd())
+                .Where(t => !string.IsNullOrWhiteSpace(t)));
+
+            if (string.IsNullOrWhiteSpace(joined)) { skipped++; continue; }
+
+            bool confirmed = parts.All(p => p.IsConfirmed);
+            if (!confirmed) unconfirmed++;
+
+            var first = parts[0];
+            lines.Add(new FinalLine(
                 new SubtitleEvent
                 {
-                    EventId = i.EventId,
-                    StartPts = i.StartPts,
-                    EndPts = i.EndPts,
+                    EventId = first.EventId,
+                    StartPts = first.StartPts,
+                    EndPts = first.EndPts,
                     CompositionNumber = 0,
-                    SourceOrder = i.SourceOrder,
+                    SourceOrder = first.SourceOrder,
                     State = CompositionState.Normal,
                     VideoWidth = doc.VideoWidth,
                     VideoHeight = doc.VideoHeight,
                 },
-                i.EffectiveText,
-                i.IsConfirmed))
-            .ToList();
+                joined,
+                confirmed));
+        }
+
+        return (lines, skipped, unconfirmed);
+    }
+
+    public string PreviewSrt(string taskId)
+    {
+        var doc = GetTask(taskId);
+        var (lines, _, _) = BuildFinalLines(doc, BuildReviewItems(doc));
         return SrtWriter.Build(lines);
     }
 }
