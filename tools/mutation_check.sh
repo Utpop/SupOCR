@@ -199,8 +199,8 @@ mutate "spliced timestamps accepted silently" \
 # 18. a failed object decode must be reported
 mutate "undecodable object dropped silently" \
     "src/SupOCR.Pgs/PgsDecoder.cs" \
-    '_objectWarnings.Add($"Object {frag.ObjectId} ({width}x{height}) could not be decoded "' \
-    'string.Empty; _ = $"Object {frag.ObjectId} ({width}x{height}) could not be decoded "'
+    'warnings.AddRange(_objectWarnings.Distinct().Take(5));' \
+    'warnings.AddRange(Array.Empty<string>());'
 
 # 19. a failed page must not be retried forever within one run
 mutate "failed page retried forever" \
