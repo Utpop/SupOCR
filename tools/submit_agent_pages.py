@@ -51,7 +51,7 @@ def tool(name, args):
 send("notifications/initialized")
 call("initialize", {})
 
-# What was actually read off tools/agent-pages/page_00{1,2,3}.png.
+# What was actually read off the composed pages e2e_mcp.py generates.
 PAGES = {
     1: [
         ("#001", "全富寿 三元"),
