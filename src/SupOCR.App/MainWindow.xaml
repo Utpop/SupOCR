@@ -34,8 +34,13 @@
                 </Button.KeyboardAccelerators>
             </Button>
             <Button x:Name="TaskButton" Click="OnLoadTaskClick" Content="载入任务" Grid.Column="1" />
-            <ProgressRing x:Name="BusyRing" Width="18" Height="18" IsActive="False" Grid.Column="2"
-                          VerticalAlignment="Center" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <ProgressRing x:Name="BusyRing" Width="18" Height="18" IsActive="False" />
+                <!-- A run over 98 pages takes minutes; without a stop the only way out is
+                     killing the process, which loses the pages already recognised. -->
+                <Button x:Name="CancelButton" Content="停止" Click="OnCancelClick"
+                        Visibility="Collapsed" Padding="8,2" FontSize="12" />
+            </StackPanel>
             <TextBlock x:Name="StatusText" Grid.Column="3" VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" Opacity="0.75" Margin="8,0,0,0" />
             <Button x:Name="ConfirmButton" Click="OnConfirmClick" Content="确认原文 (Ctrl+Enter)" Grid.Column="4" IsEnabled="False">

@@ -53,14 +53,24 @@ inequalities so the overlap cannot come back.
 
 The reading modes bill differently, so they get different page geometry.
 
-| Mode | Billing | Slots/page | Canvas | Pages for 1200 events |
-|---|---|---|---|---|
-| Agent (chat model) | per token, one row per slot | 12 | 1920x1280 | 98 |
-| Document OCR (`/v1/tools/ocr`) | **per page** | 40 | 1920x3280 | **31** |
+| Mode | Billing | Slots/page | Canvas | Pages | Avg bytes | Max bytes |
+|---|---|---|---|---|---|---|
+| Compact | per token | 8 | 1920x1280 | 147 | 162 KiB | 204 KiB |
+| Agent (chat model) | per token | 12 | 1920x1280 | 98 | 219 KiB | 278 KiB |
+| Document OCR (`/v1/tools/ocr`) | **per page** | 40 | 1920x3280 | **31** | 661 KiB | 756 KiB |
 
-Measured on a 1199-event film: the tall page cuts pages by 68% and total image bytes
-stay at 20 MB either way. Under per-page billing that is the whole saving, and it comes
-from removing the `MaxSlots=12` cap rather than from shrinking anything.
+Measured on 海上花, 1199 events, all three presets, with `--mode`:
+
+```bash
+dotnet run --project src/SupOCR.Cli -- "SUPaa/海上花 (1998).sup" --pages out/m --mode document
+```
+
+The tall page cuts page count by 68% while total bytes move from 21 MB to 20 MB: the saving
+under per-page billing comes from the `MaxSlots` cap, not from shrinking anything.
+
+Compact exists for the opposite failure. Label loss is a real, observed behaviour of a chat
+model on a crowded page, and the only two fixes are a smaller page or a different reader.
+It costs 50% more calls than agent mode; that is the price of not losing rows.
 
 Agent mode deliberately keeps 12. A chat model must echo one printed label per row; every
 extra row is another chance to skip, renumber or hit an output limit, so a tall page buys

@@ -7,7 +7,7 @@ using SupOCR.Rendering;
 
 if (args.Length == 0)
 {
-    Console.Error.WriteLine("usage: supocr <file.sup> [--pages <dir>] [--region-images <dir>] [--max <n>] [--list]");
+    Console.Error.WriteLine("usage: supocr <file.sup> [--pages <dir>] [--region-images <dir>] [--max <n>] [--mode agent|document|compact] [--diag <n>] [--mismatch] [--list] [--list-short]");
     return 2;
 }
 
@@ -16,6 +16,7 @@ string? pageDir = null;
 string? regionDir = null;
 int maxEvents = int.MaxValue;
 int diagCount = 0;
+string pageMode = "agent";
 bool list = false;
 
 for (int i = 1; i < args.Length; i++)
@@ -26,6 +27,7 @@ for (int i = 1; i < args.Length; i++)
         case "--region-images": regionDir = args[++i]; break;
         case "--max": maxEvents = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
         case "--diag": diagCount = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
+        case "--mode": pageMode = args[++i]; break;
         case "--list": list = true; break;
     }
 }
@@ -305,7 +307,14 @@ if (regionDir != null)
 
 if (pageDir != null)
 {
-    var options = new PageLayoutOptions();
+    // The CLI must compose with the same preset the app and the MCP server use, or a page
+    // measured here says nothing about a real task.
+    var options = PageLayoutPresets.FromName(pageMode);
+    if (options is null)
+    {
+        Console.Error.WriteLine($"unknown mode: {pageMode}; use agent, document or compact");
+        return 2;
+    }
     var sw3 = Stopwatch.StartNew();
     var pages = PageComposer.Compose(cropsInOrder, options, pageDir, "pages", out var aliases);
     sw3.Stop();

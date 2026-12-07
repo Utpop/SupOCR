@@ -48,6 +48,9 @@ public sealed partial class MainWindow : Window
     private int _cropWidth;
     private int _cropHeight;
 
+    /// <summary>Cancels the run in flight. Replaced at the start of every cancellable run.</summary>
+    private CancellationTokenSource? _runCts;
+
     public MainWindow()
     {
         App.Log("ctor:enter");
@@ -180,7 +183,29 @@ public sealed partial class MainWindow : Window
     private void SetBusy(bool busy, string? status = null)
     {
         BusyRing.IsActive = busy;
+        CancelButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         if (status is not null) StatusText.Text = status;
+    }
+
+    /// <summary>
+    /// Starts a cancellable unit of work.
+    ///
+    /// The token is captured by the run itself, not by the UI: cancelling marks the run
+    /// stopped and lets it release its page lease, so a cancelled page is retryable rather
+    /// than stuck as leased until the lease expires.
+    /// </summary>
+    private CancellationToken BeginRun()
+    {
+        _runCts?.Dispose();
+        _runCts = new CancellationTokenSource();
+        return _runCts.Token;
+    }
+
+    private void OnCancelClick(object sender, RoutedEventArgs e)
+    {
+        if (_runCts is null) return;
+        _runCts.Cancel();
+        StatusText.Text = "正在停止…";
     }
 
     /// <summary>
@@ -282,12 +307,48 @@ public sealed partial class MainWindow : Window
             Title = "选择任务",
             Content = list,
             PrimaryButtonText = "打开",
+            SecondaryButtonText = "删除",
             CloseButtonText = "取消",
             XamlRoot = Content.XamlRoot,
         };
 
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || list.SelectedIndex < 0) return;
-        LoadTask(tasks[list.SelectedIndex].TaskId);
+        var choice = await dialog.ShowAsync();
+        if (choice == ContentDialogResult.None || list.SelectedIndex < 0) return;
+
+        var picked = tasks[list.SelectedIndex];
+
+        if (choice == ContentDialogResult.Secondary)
+        {
+            // Deleting a task removes composed pages and every recorded decision, and the
+            // only way back is re-parsing the SUP and reading it again. Confirm explicitly.
+            var confirm = new ContentDialog
+            {
+                Title = "删除任务",
+                Content = Path.GetFileName(picked.SourcePath) + "\n\n"
+                        + "会删除 " + picked.Pages.Count + " 页图片和 " + picked.Ocr.Count + " 条识别结果。\n"
+                        + "原始 SUP 文件不会被删除，但重新导入后需要重新识别。",
+                PrimaryButtonText = "删除",
+                CloseButtonText = "取消",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = Content.XamlRoot,
+            };
+
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+
+            try
+            {
+                _service.DeleteTask(picked.TaskId);
+                if (picked.TaskId == _task?.TaskId) { _task = null; _rows.Clear(); _allItems.Clear(); UpdateFooter(); }
+                StatusText.Text = "已删除任务 " + picked.TaskId;
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = "删除失败：" + ex.Message;
+            }
+            return;
+        }
+
+        LoadTask(picked.TaskId);
     }
 
     /// <summary>
@@ -585,7 +646,11 @@ public sealed partial class MainWindow : Window
 
     private void UpdateFooter()
     {
-        if (_task is null) return;
+        if (_task is null)
+        {
+            FooterText.Text = "没有载入任务";
+            return;
+        }
 
         var summary = ReviewSummariser.Summarise(_allItems);
         var lowCoverage = _service.FindLowCoveragePages(_task.TaskId);
@@ -720,6 +785,8 @@ public sealed partial class MainWindow : Window
         SetBusy(true, "正在识别…");
         AutoButton.IsEnabled = false;
 
+        var token = BeginRun();
+
         var progress = new Progress<OcrRunProgress>(p =>
             StatusText.Text = $"识别中 {p.PagesDone}/{p.PagesTotal} 页，已填 {p.EventsFilled} 条");
 
@@ -727,8 +794,9 @@ public sealed partial class MainWindow : Window
         {
             var runner = new OcrRunner(_service, engine);
             var options = new OcrRunOptions { LimitPages = limit == 0 ? null : limit };
+            var taskId = _task.TaskId;
 
-            var result = await Task.Run(() => runner.RunAsync(_task.TaskId, options, progress, CancellationToken.None));
+            var result = await Task.Run(() => runner.RunAsync(taskId, options, progress, token), token);
 
             string summary = $"完成 {result.PagesProcessed} 页，填入 {result.EventsFilled} 条"
                            + (result.PagesFailed > 0 ? $"，失败 {result.PagesFailed} 页" : string.Empty);
@@ -748,12 +816,19 @@ public sealed partial class MainWindow : Window
                 }.ShowAsync();
             }
         }
+        catch (OperationCanceledException)
+        {
+            LoadTask(_task.TaskId);
+            SetBusy(false, "已停止；已完成的页保持已识别");
+        }
         catch (Exception ex)
         {
             SetBusy(false, "识别失败：" + ex.Message);
         }
         finally
         {
+            _runCts?.Dispose();
+            _runCts = null;
             AutoButton.IsEnabled = _task is not null && _task.PendingPages > 0;
         }
     }
@@ -940,10 +1015,13 @@ public sealed partial class MainWindow : Window
         SetBusy(true, "正在校对…");
         ProofreadButton.IsEnabled = false;
 
+        var token = BeginRun();
+
         try
         {
             var runner = new ProofreadRunner(_service, engine);
-            var result = await Task.Run(() => runner.RunAsync(_task.TaskId, null, CancellationToken.None));
+            var taskId = _task.TaskId;
+            var result = await Task.Run(() => runner.RunAsync(taskId, null, token), token);
 
             string summary = $"校对完成：{result.RequestsSent} 次请求，{result.ProposalsStored} 条建议";
             if (result.Failures > 0) summary += $"，失败 {result.Failures} 批";
@@ -967,12 +1045,19 @@ public sealed partial class MainWindow : Window
                 }.ShowAsync();
             }
         }
+        catch (OperationCanceledException)
+        {
+            LoadTask(_task.TaskId);
+            SetBusy(false, "已停止；已写入的建议保留");
+        }
         catch (Exception ex)
         {
             SetBusy(false, "校对失败：" + ex.Message);
         }
         finally
         {
+            _runCts?.Dispose();
+            _runCts = null;
             ProofreadButton.IsEnabled = _task is not null && _task.Ocr.Count > 0;
         }
     }
