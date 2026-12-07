@@ -42,6 +42,21 @@ The old behaviour only looked harmless because the merger's shape similarity rej
 events: the update carries the same object, so the ink matched. A palette update that changes
 the ink enough would have survived as a bogus cue, and every fade step would have added one.
 
+## A third flag: the palette a composition names
+
+`PCS` carries a `palette_id`. The decoder kept only the last `PDS` it saw and ignored that
+field entirely, so a stream that defines two palettes and switches between them rendered with
+whichever arrived second — wrong colours, wrong alpha, and no error anywhere.
+
+The palettes are now kept in a table keyed by id, cleared per epoch, and the composition's id
+selects from it. The last parsed palette remains only as a fallback for a stream that names an
+id it never defined, which the second test pins.
+
+A second piece of the same kind of problem: `PgsComposition` carried its own copy of the window
+table that nothing read. The `DisplaySet` copy is what the compositor and the extractor use, so
+the composition copy was live-looking state with no consumer — the kind of thing that gets
+updated inconsistently for a year and then surprises someone.
+
 ## What this says about the corpus
 
 Nine films is good coverage for parsing, timing and region splitting, and no coverage at all for

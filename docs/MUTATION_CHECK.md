@@ -1,6 +1,6 @@
 # Proving the tests can fail
 
-Twenty-three invariants, each broken on purpose, each required to fail the suite.
+Twenty-four invariants, each broken on purpose, each required to fail the suite.
 
 A test that passes when the behaviour it describes is broken is worse than no test: it buys
 false confidence and hides the regression it was written for. `tools/mutation_check.sh`
@@ -35,6 +35,7 @@ bash tools/mutation_check.sh
 | skip the studio-range expansion | white text must not composite as grey |
 | place a cropped object absolutely | the window origin must still apply |
 | turn a palette update into an event | a re-colour is not a subtitle |
+| ignore the palette id | the colours the stream names must be the colours shown |
 
 ## The colour pair is the instructive one
 
