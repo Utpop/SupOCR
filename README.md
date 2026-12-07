@@ -47,7 +47,7 @@ dotnet run --project src/SupOCR.Mcp -- --storage ./data/tasks
 | Tool | Purpose |
 |---|---|
 | `supocr_inspect_sup` | parse a file and report statistics |
-| `supocr_create_task` | parse, split regions, merge fades, compose pages |
+| `supocr_create_task` | parse, split regions, merge fades, compose pages; refuses to replace a task that holds text unless `allowOverwrite` |
 | `supocr_list_tasks` | tasks with progress |
 | `supocr_get_page` | one page as an MCP `image` block plus its label table |
 | `supocr_submit_ocr` | store text per label; unknown labels rejected |
@@ -55,7 +55,7 @@ dotnet run --project src/SupOCR.Mcp -- --storage ./data/tasks
 | `supocr_submit_proofreading` | store an AI proposal without touching OCR text |
 | `supocr_update_subtitle` | accept / reject / edit / reset one event |
 | `supocr_get_status` | pages, OCR coverage, review counts |
-| `supocr_export_srt` | write SRT, or preview it; `allowUnconfirmed=false` refuses unreviewed rows |
+| `supocr_export_srt` | write SRT, or preview it; `allowUnconfirmed=false` refuses unreviewed rows, `allowOverwrite` permits replacing a file |
 | `supocr_run_direct_api` | OCR pending pages through DeepSeek document OCR or a chat vision model |
 | `supocr_run_direct_proofreading` | text-only proofreading, stored as proposals |
 | `supocr_rebuild_pages` | recompose pages for the other preset, keeping stored text |
@@ -134,6 +134,20 @@ Both channels take credentials at call time and are never configured in a file:
 - `provider=openai` posts the page as a data URL to any chat-completions endpoint and
   requires the model to echo `#NNN`; an answer with a wrong count is refused, not reordered.
 
+## Safety rules the code enforces
+
+These are not warnings: the call fails and says what would be lost.
+
+| Situation | Behaviour |
+|---|---|
+| Re-importing a file over its own task | refused, naming the rows and decisions it would discard |
+| Exporting onto a non-empty file | refused unless `allowOverwrite` |
+| A page that returned no usable text | stays Pending, so it comes back until it is read |
+| A reply of blank or whitespace text | rejected; nothing is stored |
+| A cue overlapping the next one | end clipped to the next start |
+| A cue with zero length | given 1 ms |
+| Two processes updating one task | serialised by a lock file; no update is lost |
+
 ## Known limitations
 
 - `dotnet test` does not run on this host; use `dotnet run --project tests/SupOCR.Pgs.Tests`.
@@ -144,5 +158,7 @@ Both channels take credentials at call time and are never configured in a file:
   labels, 0 misreads. It is not an automated regression yet.
 - The export still writes unreviewed text when asked to; `allowUnconfirmed=false` is the
   opt-in guarantee, not the default.
+- Overlapping cues are resolved by clipping, which is right for a damaged stream and wrong if
+  two subtitle tracks were genuinely concatenated. The export reports the issue count.
 - The desktop UI is verified by scripted UI Automation clicks (`docs/UI_VERIFICATION.md`),
   not by hand; the Direct API dialogs need a live endpoint and are not covered there.
