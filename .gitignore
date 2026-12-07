@@ -1,0 +1,22 @@
+# local test corpus: real feature-film subtitles, not redistributable
+SUPaa/
+
+# build output
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# generated data (task documents, composed pages, region crops)
+data/
+out/
+.test-tmp/
+
+# local tool output
+tools/*.png
+*.log
+
+# OS noise
+Thumbs.db
+.DS_Store

@@ -1,0 +1,200 @@
+using SupOCR.Domain;
+
+namespace SupOCR.Pgs;
+
+/// <summary>Result of walking a whole SUP file.</summary>
+public sealed class PgsDocument
+{
+    public required IReadOnlyList<DisplaySet> DisplaySets { get; init; }
+    public required IReadOnlyList<SubtitleEvent> Events { get; init; }
+    public required IReadOnlyList<string> Warnings { get; init; }
+    public required int VideoWidth { get; init; }
+    public required int VideoHeight { get; init; }
+    public required double FrameRate { get; init; }
+    public required long FirstPts { get; init; }
+    public required long LastPts { get; init; }
+    public required int SegmentCount { get; init; }
+}
+
+/// <summary>
+/// Walks SUP segments into display sets. Epoch boundaries reset the palette and object
+/// stores, exactly as a Blu-ray player would, so objects are never carried across epochs.
+/// </summary>
+public sealed class PgsDecoder
+{
+    private readonly Dictionary<int, PgsObject> _objects = new();
+    private PgsPalette? _palette;
+    private readonly Dictionary<int, Rect> _windows = new();
+    private readonly PtsUnwrapper _unwrapper = new();
+
+    private readonly List<OdsFragment> _pendingOds = new();
+    private readonly Dictionary<int, (int width, int height, List<byte> payload)> _partialObjects = new();
+
+    public PgsDocument DecodeFile(string path, int maxEvents = int.MaxValue)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+        return Decode(stream, maxEvents);
+    }
+
+    public PgsDocument Decode(Stream stream, int maxEvents = int.MaxValue)
+    {
+        var reader = new SupReader(stream);
+        var warnings = new List<string>();
+        var displaySets = new List<DisplaySet>();
+
+        PgsComposition? pendingPcs = null;
+        var pendingObjects = new List<OdsFragment>();
+        Dictionary<int, Rect>? pendingWindows = null;
+        PgsPalette? pendingPalette = null;
+
+        long sourceOrder = 0;
+        long firstPts = -1, lastPts = 0;
+        int segmentCount = 0;
+        int videoWidth = 1920, videoHeight = 1080;
+        double frameRate = 24.0;
+
+        foreach (var seg in reader.ReadSegments())
+        {
+            segmentCount++;
+            long pts = _unwrapper.Unwrap(seg.RawPts);
+            if (firstPts < 0) firstPts = pts;
+            lastPts = Math.Max(lastPts, pts);
+
+            switch (seg.Type)
+            {
+                case SegmentType.PresentationComposition:
+                {
+                    var pcs = SegmentParser.ParsePcs(seg.Data, pts, sourceOrder++);
+                    videoWidth = pcs.VideoWidth;
+                    videoHeight = pcs.VideoHeight;
+                    frameRate = pcs.FrameRate;
+
+                    if (pcs.State is CompositionState.EpochStart or CompositionState.EpochContinue)
+                    {
+                        _objects.Clear();
+                        _partialObjects.Clear();
+                        _windows.Clear();
+                    }
+
+                    pendingPcs = pcs;
+                    pendingObjects.Clear();
+                    pendingWindows = null;
+                    pendingPalette = null;
+                    break;
+                }
+
+                case SegmentType.WindowDefinition:
+                    pendingWindows = SegmentParser.ParseWds(seg.Data);
+                    foreach (var kv in pendingWindows) _windows[kv.Key] = kv.Value;
+                    break;
+
+                case SegmentType.PaletteDefinition:
+                {
+                    var pal = PgsPalette.Parse(seg.Data);
+                    if (pal != null)
+                    {
+                        _palette = pal;
+                        pendingPalette = pal;
+                    }
+                    break;
+                }
+
+                case SegmentType.ObjectDefinition:
+                {
+                    if (pendingPcs is null) break;
+                    try
+                    {
+                        var frag = SegmentParser.ParseOds(seg.Data);
+                        AssembleObject(frag);
+                        pendingObjects.Add(frag);
+                    }
+                    catch (InvalidDataException ex)
+                    {
+                        warnings.Add($"ODS at offset {seg.FileOffset}: {ex.Message}");
+                    }
+                    break;
+                }
+
+                case SegmentType.EndOfDisplaySet:
+                {
+                    if (pendingPcs is null) break;
+
+                    var set = new DisplaySet
+                    {
+                        Composition = pendingPcs with
+                        {
+                            Windows = pendingWindows ?? new Dictionary<int, Rect>(_windows),
+                        },
+                        Palette = pendingPalette ?? _palette,
+                        Windows = pendingWindows ?? new Dictionary<int, Rect>(_windows),
+                        Objects = new Dictionary<int, PgsObject>(_objects),
+                        Pts = pts,
+                    };
+
+                    displaySets.Add(set);
+                    pendingPcs = null;
+                    pendingObjects.Clear();
+                    pendingWindows = null;
+                    pendingPalette = null;
+                    break;
+                }
+            }
+        }
+
+        warnings.AddRange(reader.Warnings);
+
+        if (segmentCount == 0)
+        {
+            warnings.Add("No segments decoded; file may not be a SUP stream.");
+        }
+
+        var events = TimelineBuilder.Build(displaySets, videoWidth, videoHeight, frameRate, maxEvents, warnings);
+
+        return new PgsDocument
+        {
+            DisplaySets = displaySets,
+            Events = events,
+            Warnings = warnings,
+            VideoWidth = videoWidth,
+            VideoHeight = videoHeight,
+            FrameRate = frameRate,
+            FirstPts = firstPts < 0 ? 0 : firstPts,
+            LastPts = lastPts,
+            SegmentCount = segmentCount,
+        };
+    }
+
+    private void AssembleObject(OdsFragment frag)
+    {
+        if (frag.IsFirst)
+        {
+            _partialObjects[frag.ObjectId] = (frag.Width, frag.Height, new List<byte>(frag.Data));
+        }
+        else if (_partialObjects.TryGetValue(frag.ObjectId, out var partial))
+        {
+            partial.payload.AddRange(frag.Data);
+            _partialObjects[frag.ObjectId] = partial;
+        }
+        else
+        {
+            _partialObjects[frag.ObjectId] = (frag.Width, frag.Height, new List<byte>(frag.Data));
+        }
+
+        if (!frag.IsLast) return;
+
+        var (width, height, payload) = _partialObjects[frag.ObjectId];
+        _partialObjects.Remove(frag.ObjectId);
+
+        if (PgsRleDecoder.TryDecode(payload.ToArray(), width, height, out var pixels, out _))
+        {
+            _objects[frag.ObjectId] = new PgsObject
+            {
+                ObjectId = frag.ObjectId,
+                Version = frag.Version,
+                Width = width,
+                Height = height,
+                Pixels = pixels,
+            };
+        }
+    }
+}

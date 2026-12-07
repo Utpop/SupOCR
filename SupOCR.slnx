@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SupOCR.App/SupOCR.App.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/SupOCR.Application/SupOCR.Application.csproj" />
+    <Project Path="src/SupOCR.Cli/SupOCR.Cli.csproj" />
+    <Project Path="src/SupOCR.Domain/SupOCR.Domain.csproj" />
+    <Project Path="src/SupOCR.Mcp/SupOCR.Mcp.csproj" />
+    <Project Path="src/SupOCR.Pgs/SupOCR.Pgs.csproj" />
+    <Project Path="src/SupOCR.Rendering/SupOCR.Rendering.csproj" />
+    <Project Path="src/SupOCR.Subtitles/SupOCR.Subtitles.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SupOCR.Pgs.Tests/SupOCR.Pgs.Tests.csproj" />
+  </Folder>
+</Solution>

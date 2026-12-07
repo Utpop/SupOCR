@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>true</UseAppHost>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" Version="1.1.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.0.0" />
+    <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="1.5.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SupOCR.Domain\SupOCR.Domain.csproj" />
+    <ProjectReference Include="..\..\src\SupOCR.Pgs\SupOCR.Pgs.csproj" />
+    <ProjectReference Include="..\..\src\SupOCR.Rendering\SupOCR.Rendering.csproj" />
+    <ProjectReference Include="..\..\src\SupOCR.Subtitles\SupOCR.Subtitles.csproj" />
+    <ProjectReference Include="..\..\src\SupOCR.Application\SupOCR.Application.csproj" />
+  </ItemGroup>
+
+</Project>
