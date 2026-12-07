@@ -146,7 +146,13 @@ mutate "submitted page keeps its lease" \
     'page.LeaseOwner = null;' \
     ''
 
-# 12. a failed page must not be retried forever within one run
+# 12. RLE runs must be clipped, not overflow the row
+mutate "rle run overflows the row" \
+    "src/SupOCR.Pgs/PgsRleDecoder.cs" \
+    'length = width - x;' \
+    'length = Math.Max(length, width);'
+
+# 13. a failed page must not be retried forever within one run
 mutate "failed page retried forever" \
     "src/SupOCR.Application/OcrRunner.cs" \
     'attempted.Add(page.PageNumber);' \
