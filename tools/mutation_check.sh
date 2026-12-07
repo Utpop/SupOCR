@@ -196,7 +196,13 @@ mutate "spliced timestamps accepted silently" \
     'if (previousPts >= 0 && pts < previousPts - BackwardTolerance)' \
     'if (false)'
 
-# 18. a failed page must not be retried forever within one run
+# 18. a failed object decode must be reported
+mutate "undecodable object dropped silently" \
+    "src/SupOCR.Pgs/PgsDecoder.cs" \
+    '_objectWarnings.Add($"Object {frag.ObjectId} ({width}x{height}) could not be decoded "' \
+    'string.Empty; _ = $"Object {frag.ObjectId} ({width}x{height}) could not be decoded "'
+
+# 19. a failed page must not be retried forever within one run
 mutate "failed page retried forever" \
     "src/SupOCR.Application/OcrRunner.cs" \
     'attempted.Add(page.PageNumber);' \

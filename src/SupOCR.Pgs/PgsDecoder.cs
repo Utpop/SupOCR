@@ -31,6 +31,12 @@ public sealed class PgsDecoder
     private readonly List<OdsFragment> _pendingOds = new();
     private readonly Dictionary<int, (int width, int height, List<byte> payload)> _partialObjects = new();
 
+    /// <summary>
+    /// Object-level decode problems. Collected separately and folded into the document
+    /// warnings at the end, capped so a broken file does not produce thousands of lines.
+    /// </summary>
+    private readonly List<string> _objectWarnings = new();
+
     public PgsDocument DecodeFile(string path, int maxEvents = int.MaxValue)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
@@ -177,6 +183,12 @@ public sealed class PgsDecoder
         // which: the file is not a SUP, it is a SUP with no subtitle pictures, or the reader
         // never found a complete display set. Each gets its own sentence, because the fix
         // for each is different.
+        int distinctObjectWarnings = _objectWarnings.Distinct().Count();
+        warnings.AddRange(_objectWarnings.Distinct().Take(5));
+
+        if (distinctObjectWarnings > 5)
+            warnings.Add($"{distinctObjectWarnings - 5} more objects had decode problems.");
+
         if (segmentCount == 0)
         {
             warnings.Add(streamLength == 0
@@ -230,7 +242,7 @@ public sealed class PgsDecoder
         var (width, height, payload) = _partialObjects[frag.ObjectId];
         _partialObjects.Remove(frag.ObjectId);
 
-        if (PgsRleDecoder.TryDecode(payload.ToArray(), width, height, out var pixels, out _))
+        if (PgsRleDecoder.TryDecode(payload.ToArray(), width, height, out var pixels, out var error))
         {
             _objects[frag.ObjectId] = new PgsObject
             {
@@ -240,6 +252,16 @@ public sealed class PgsDecoder
                 Height = height,
                 Pixels = pixels,
             };
+
+            // A decode that succeeded but lost rows still matters: the bitmap is real but
+            // incomplete, and the reader would transcribe a truncated line.
+            if (error is not null) _objectWarnings.Add($"Object {frag.ObjectId} ({width}x{height}): {error}");
+            return;
         }
+
+        // Dropping the object silently made a subtitle vanish from every page while the file
+        // reported zero warnings. The picture is gone; say so.
+        _objectWarnings.Add($"Object {frag.ObjectId} ({width}x{height}) could not be decoded "
+                          + $"({error ?? "unknown reason"}); its subtitle will be missing.");
     }
 }
