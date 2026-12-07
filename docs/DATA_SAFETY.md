@@ -63,3 +63,35 @@ unknown labels only   accepted=0 rejected=['#900']           pendingPages=14 ocr
 A page now stays Pending unless at least one of its slots carries non-blank text, so an
 unreadable page keeps coming back until it is actually read. After the fix all three cases
 leave `pendingPages=15` and `ocrResults=0`: nothing was consumed.
+
+## A file that no player can show
+
+`ExportSrt` counted issues and wrote the file anyway. Measured with `tools/probe_edges.py`
+on a document built to be awkward:
+
+```
+1  00:00:00,000 --> 00:00:01,000
+2  00:00:01,000 --> 00:00:02,000
+3  00:00:01,500 --> 00:00:03,000     <- starts inside cue 2
+4  00:00:03,333 --> 00:00:03,333     <- zero length
+```
+
+Cue 3 overlaps cue 2, and cue 4 has no duration at all. Players flicker, drop a line, or draw
+the next line over the current one.
+
+Timestamps belong to the container and no model may change them — but a cue that runs into
+the next one is a defect in the file being written, not a fact worth preserving. The export
+now clips an end to the next start, gives a zero-length cue the shortest span the format can
+express (1 ms), and sorts by start. The same document now produces:
+
+```
+1  00:00:00,000 --> 00:00:01,000
+2  00:00:01,000 --> 00:00:01,500
+3  00:00:01,500 --> 00:00:03,000
+4  00:00:03,333 --> 00:00:03,334
+```
+
+`tools/validate_srt.py` reads the produced file independently of the writer and applies the
+rules a player relies on: consecutive numbering, no zero-length cue, no overlap, no blank
+text, no literal backslash-n. It reports 0 problems on both the awkward document and the
+1199-cue full film.

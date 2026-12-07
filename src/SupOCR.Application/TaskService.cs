@@ -825,6 +825,30 @@ public sealed class TaskService
                 confirmed));
         }
 
+        // Timestamps belong to the container and no model may change them, but a file with
+        // an overlapping or zero-length cue is not playable: players flicker, drop a line, or
+        // show the next one over the current one. Resolved here rather than flagged, because
+        // the flag was already being ignored and the file was written anyway.
+        lines.Sort((a, b) => a.Event.StartPts != b.Event.StartPts
+            ? a.Event.StartPts.CompareTo(b.Event.StartPts)
+            : a.Event.SourceOrder.CompareTo(b.Event.SourceOrder));
+
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var current = lines[i];
+
+            if (i + 1 < lines.Count)
+            {
+                long nextStart = lines[i + 1].Event.StartPts;
+                if (current.Event.EndPts > nextStart) current.Event.EndPts = nextStart;
+            }
+
+            // A cue with no duration cannot be shown at all; give it the smallest span the
+            // format can express (1 ms) rather than emitting "X --> X".
+            if (current.Event.EndPts <= current.Event.StartPts)
+                current.Event.EndPts = current.Event.StartPts + 90;
+        }
+
         return (lines, skipped, unconfirmed);
     }
 

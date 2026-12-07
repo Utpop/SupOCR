@@ -40,8 +40,9 @@ test host entirely.
 | Proofreading regions | both blocks are sent and stored separately, OCR text is never rewritten |
 | Concurrent writes | two stores updating one task keep every write, no temp files are left behind, a throwing update still releases the lock |
 | Data safety | re-import is refused and names what would be lost, explicit overwrite still works, export will not replace a non-empty file, an empty one is fine, a blank reply is rejected and leaves the page pending |
+| Export timing | an overlapping cue is trimmed to the next start, a zero-length cue gets 1 ms, cues are written in start order, the trimmed file passes strict validation |
 
-156 tests, all green.
+160 tests, all green.
 
 ## Not covered yet
 
