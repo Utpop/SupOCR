@@ -71,6 +71,21 @@ suite; see `docs/MUTATION_CHECK.md`.
 - Direct API OCR against the live endpoint: exercised against a geometry-accurate mock
   instead, see `docs/DIRECT_API_VERIFICATION.md`.
 
+## Current state
+
+`tools/verify.sh` full run: **21 passed, 0 failed, 0 skipped**.
+
+| Layer | Evidence |
+|---|---|
+| unit | 215 tests |
+| mutation | 19 invariants broken on purpose, all caught |
+| corpus | 9 real films, zero warnings, zero short cues |
+| MCP | 15 tools end to end, plus 7 defect probes |
+| transport | malformed frames, 2 MB frame, invalid UTF-8, stdin close |
+| concurrency | two processes on one task, two owners on one page |
+| Direct API | geometry-accurate mock, 39 labels, 0 mismatches |
+| output | 1199 cues, strict SRT validation, 0 problems |
+
 ## Regression corpus
 
 All nine files in `SUPaa/` must parse with zero warnings and no cue under 0.30 s. The

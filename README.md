@@ -28,8 +28,13 @@ tools/verify.sh          # build, tests, CLI, MCP, transport, concurrency, a ful
 tools/verify.sh --quick  # skip the full-film runs
 ```
 
-18 checks in `--quick`, 20 in full, one verdict. `tools/README.md` says what each one answers
-and which defect it was written to catch.
+21 checks in a full run (`--quick` skips the mutation check and the full film), one verdict.
+`tools/README.md` says what each one answers and which defect it was written to catch.
+
+Last full run: **21 passed, 0 failed, 0 skipped** — build, 215 unit tests, CLI exit codes,
+nine-film corpus, MCP end to end, seven defect probes, transport edges, two concurrent writers,
+mock Direct API, nineteen mutation survivors checked, and a 98-page film whose SRT then passes
+strict validation.
 
 ## Quick start
 
