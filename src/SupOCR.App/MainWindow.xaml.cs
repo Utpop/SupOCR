@@ -67,6 +67,19 @@ public sealed partial class MainWindow : Window
     /// <summary>Cancels the run in flight. Replaced at the start of every cancellable run.</summary>
     private CancellationTokenSource? _runCts;
 
+    /// <summary>
+    /// Watches the open task's document for writes from another process.
+    ///
+    /// The desktop app and the MCP server are two front ends over one store, and a film is
+    /// routinely read through MCP while this window is open. Without a watch the window keeps
+    /// the document it loaded at open time: the footer still says "缺文本 582 · 未识别 48 页"
+    /// and half the list reads "(空)" after the other process has already filled all of it.
+    /// </summary>
+    private FileSystemWatcher? _taskWatcher;
+
+    /// <summary>Collapses the burst of events one atomic replace produces into a single reload.</summary>
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _reloadTimer;
+
     public MainWindow()
     {
         App.Log("ctor:enter");
@@ -472,6 +485,8 @@ public sealed partial class MainWindow : Window
         _task = _service.GetTask(taskId);
         _allItems = _service.BuildReviewItems(_task).ToList();
 
+        WatchTask(_task);
+
         bool hasRows = _allItems.Count > 0;
         ExportButton.IsEnabled = hasRows;
         AcceptAllButton.IsEnabled = hasRows;
@@ -491,6 +506,94 @@ public sealed partial class MainWindow : Window
         if (!hasRows)
         {
             SetBusy(false, "该文件没有解析出任何字幕事件");
+        }
+    }
+
+    /// <summary>
+    /// Points the watcher at the open task's document, replacing any previous one.
+    ///
+    /// The store writes a unique temporary file and then replaces the document, so the
+    /// directory gets Created, Renamed and Changed in quick succession for a single logical
+    /// write. Reloading on each one would rebuild the list three times and fight the user's
+    /// scroll position, so the events only arm a short timer.
+    /// </summary>
+    private void WatchTask(TaskDocument task)
+    {
+        _taskWatcher?.Dispose();
+        _taskWatcher = null;
+
+        try
+        {
+            var file = Path.Combine(task.WorkDirectory, "task.json");
+            var directory = Path.GetDirectoryName(file);
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return;
+
+            _reloadTimer ??= DispatcherQueue.CreateTimer();
+            _reloadTimer.Interval = TimeSpan.FromMilliseconds(400);
+            _reloadTimer.IsRepeating = false;
+            _reloadTimer.Tick += (_, _) => ReloadFromDisk();
+
+            _taskWatcher = new FileSystemWatcher(directory, "task.json")
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+                EnableRaisingEvents = true,
+            };
+
+            // Every event only re-arms the timer; the reload happens once, after the writes stop.
+            FileSystemEventHandler arm = (_, _) => ArmReload();
+            _taskWatcher.Changed += arm;
+            _taskWatcher.Created += arm;
+            _taskWatcher.Renamed += (_, _) => ArmReload();
+        }
+        catch (Exception ex)
+        {
+            // A watcher that cannot start must not stop the window from opening; the user can
+            // still reload by hand by picking the task again.
+            App.Log("watch failed: " + ex.Message);
+        }
+    }
+
+    private void ArmReload()
+    {
+        // The event arrives on a pool thread; the timer has to be armed on the UI thread.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            _reloadTimer?.Stop();
+            _reloadTimer?.Start();
+        });
+    }
+
+    /// <summary>
+    /// Rebuilds the view from what is on disk now, keeping the selected row.
+    ///
+    /// ReloadTask alone is not enough: it refreshes the document and the item list but leaves
+    /// the bound rows pointing at the old ReviewItem objects, so the list would still show the
+    /// text from before the write.
+    /// </summary>
+    private void ReloadFromDisk()
+    {
+        if (_task is null) return;
+
+        // A run started from this window writes the document too; reloading under it would
+        // rebuild the list mid-run and lose the progress the user is watching.
+        if (_runCts is not null) { ArmReload(); return; }
+
+        try
+        {
+            int before = ItemList.SelectedIndex;
+            string? beforeId = _current?.Item.EventId;
+
+            ReloadTask();
+            ApplyFilter();
+            UpdateFooter();
+
+            if (_task is not null) AutoButton.IsEnabled = _task.PendingPages > 0;
+            App.Log($"reloaded: ocr={_task?.Ocr.Count} sel {before}->{ItemList.SelectedIndex} id={beforeId}");
+        }
+        catch (Exception ex)
+        {
+            // The other process may hold the file mid-replace; the next event retries.
+            App.Log("reload failed: " + ex.Message);
         }
     }
 
@@ -531,7 +634,12 @@ public sealed partial class MainWindow : Window
             if (again is not null)
             {
                 ItemList.SelectedItem = again;
-                ItemList.ScrollIntoView(again);
+
+                // Deferred: ScrollIntoView during the rebuild asks a list that has not laid
+                // out its new items yet, and lands at the previous offset instead -- which
+                // after a reload from disk leaves the selected row far off screen.
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                    () => ItemList.ScrollIntoView(again));
                 return;
             }
         }
