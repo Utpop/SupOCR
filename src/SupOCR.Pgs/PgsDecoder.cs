@@ -23,7 +23,8 @@ public sealed class PgsDocument
 public sealed class PgsDecoder
 {
     private readonly Dictionary<int, PgsObject> _objects = new();
-    private PgsPalette? _palette;
+    private readonly Dictionary<int, PgsPalette> _palettes = new();
+    private PgsPalette? _lastPalette;
     private readonly Dictionary<int, Rect> _windows = new();
     private readonly PtsUnwrapper _unwrapper = new();
 
@@ -75,6 +76,8 @@ public sealed class PgsDecoder
                         _objects.Clear();
                         _partialObjects.Clear();
                         _windows.Clear();
+                        _palettes.Clear();
+                        _lastPalette = null;
                     }
 
                     pendingPcs = pcs;
@@ -94,7 +97,10 @@ public sealed class PgsDecoder
                     var pal = PgsPalette.Parse(seg.Data);
                     if (pal != null)
                     {
-                        _palette = pal;
+                        // Keyed by id: a composition names the palette it wants, and a stream
+                        // may define more than one.
+                        _palettes[pal.PaletteId] = pal;
+                        _lastPalette = pal;
                         pendingPalette = pal;
                     }
                     break;
@@ -134,11 +140,12 @@ public sealed class PgsDecoder
 
                     var set = new DisplaySet
                     {
-                        Composition = pendingPcs with
-                        {
-                            Windows = pendingWindows ?? new Dictionary<int, Rect>(_windows),
-                        },
-                        Palette = pendingPalette ?? _palette,
+                        Composition = pendingPcs,
+                        // The composition names its palette; the last one parsed is only a
+                        // fallback for a stream that never declared the id it asks for.
+                        Palette = _palettes.TryGetValue(pendingPcs.PaletteId, out var named)
+                            ? named
+                            : pendingPalette ?? _lastPalette,
                         Windows = pendingWindows ?? new Dictionary<int, Rect>(_windows),
                         Objects = new Dictionary<int, PgsObject>(_objects),
                         Pts = pts,

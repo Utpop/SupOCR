@@ -14,7 +14,12 @@ public sealed record PgsComposition
     public required bool PaletteUpdateOnly { get; init; }
     public required int PaletteId { get; init; }
     public required IReadOnlyList<CompositionObject> Objects { get; init; }
-    public required IReadOnlyDictionary<int, Rect> Windows { get; init; }
+
+    /// <summary>
+    /// Window rectangles live on <see cref="DisplaySet"/>, which is what the compositor and
+    /// the region extractor read. A second copy here was never read and only served as a
+    /// chance for the two to disagree.
+    /// </summary>
     public required long SourceOrder { get; init; }
 
     public bool IsEmpty => Objects.Count == 0;

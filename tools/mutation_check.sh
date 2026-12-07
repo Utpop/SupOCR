@@ -184,7 +184,13 @@ mutate "palette update becomes an event" \
     'if (pendingPcs.PaletteUpdateOnly)' \
     'if (false)'
 
-# 16. a failed page must not be retried forever within one run
+# 16. the composition's palette id must be honoured
+mutate "palette id ignored" \
+    "src/SupOCR.Pgs/PgsDecoder.cs" \
+    '_palettes.TryGetValue(pendingPcs.PaletteId, out var named)' \
+    'false && _palettes.TryGetValue(pendingPcs.PaletteId, out var named)'
+
+# 17. a failed page must not be retried forever within one run
 mutate "failed page retried forever" \
     "src/SupOCR.Application/OcrRunner.cs" \
     'attempted.Add(page.PageNumber);' \

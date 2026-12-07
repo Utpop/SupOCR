@@ -61,7 +61,6 @@ internal static class SegmentParser
             PaletteUpdateOnly = paletteUpdateOnly,
             PaletteId = paletteId,
             Objects = objects,
-            Windows = new Dictionary<int, Rect>(),
             SourceOrder = sourceOrder,
         };
     }
