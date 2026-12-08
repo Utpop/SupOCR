@@ -39,7 +39,16 @@ public sealed record TaskCreationResult(
     int Pages,
     int Warnings);
 
-public sealed record PageHandout(PageRecord Page, IReadOnlyDictionary<string, string> Labels);
+/// <summary>
+/// One leased page plus the identity of the composition it belongs to.
+///
+/// The token travels with the page so the submit that follows can prove it is answering about
+/// this picture and not about the page that held the same number before a rebuild.
+/// </summary>
+public sealed record PageHandout(
+    PageRecord Page,
+    IReadOnlyDictionary<string, string> Labels,
+    string CompositionToken);
 
 /// <summary>
 /// The one implementation of task work. Both the MCP server and the desktop app call this;
@@ -141,11 +150,18 @@ public sealed class TaskService
 
                 if (options.WriteRegionImages)
                 {
-                    var rel = Path.Combine("regions", $"{primary.EventId}.png");
-                    var abs = Path.Combine(workDir, rel);
-                    Directory.CreateDirectory(Path.GetDirectoryName(abs)!);
-                    PngWriter.Write(abs, crops[0].Image);
-                    cropPath = rel.Replace('\\', '/');
+                    // One file per region, not per event. Writing only crops[0] meant a
+                    // two-block subtitle could be proofread against its top line alone, so the
+                    // block that carried the dialogue had no picture to check against at all.
+                    Directory.CreateDirectory(Path.Combine(workDir, "regions"));
+                    foreach (var crop in crops)
+                    {
+                        var rel = TaskDocument.RegionCropRelativePath(primary.EventId, crop.Region.RegionIndex);
+                        PngWriter.Write(Path.Combine(workDir, rel), crop.Image);
+                    }
+
+                    // The review pane's single-image field keeps pointing at region 0.
+                    cropPath = TaskDocument.RegionCropRelativePath(primary.EventId, 0).Replace('\\', '/');
                     cropW = crops[0].Image.Width;
                     cropH = crops[0].Image.Height;
                 }
@@ -178,6 +194,7 @@ public sealed class TaskService
             VideoHeight = doc.VideoHeight,
             FrameRate = doc.FrameRate,
             LayoutKey = options.Layout.CacheKey(),
+            CompositionToken = Guid.NewGuid().ToString("N")[..16],
             MergedFrames = mergedAway,
             Warnings = doc.Warnings.Count,
             Pages = pages.Select(p => new PageRecord
@@ -195,6 +212,7 @@ public sealed class TaskService
                     ImageHash = s.ImageHash,
                     TopPx = s.TextRect.Y,
                     BottomPx = s.TextRect.Bottom,
+                    InkBands = s.InkBands,
                 }).ToList(),
             }).ToList(),
             Events = eventRecords,
@@ -297,7 +315,7 @@ public sealed class TaskService
             page.LeaseExpiresAt = now + lease;
 
             var labels = page.Slots.ToDictionary(s => s.Label, s => s.EventId);
-            return new PageHandout(page, labels);
+            return new PageHandout(page, labels, doc.CompositionToken);
         });
     }
 
@@ -320,10 +338,26 @@ public sealed class TaskService
         int pageNumber,
         IReadOnlyList<(string Label, string Text, string? Uncertain)> rows,
         string engineName,
-        string? modelName)
+        string? modelName,
+        string? compositionToken = null)
     {
         return _store.Update(taskId, doc =>
         {
+            // Two runs over one film share a task id, so the second replaces every page and
+            // every label while the first still holds leases and label maps from the old
+            // composition. Page 7 of run A and page 7 of run B are different pictures, and
+            // storing A's reading under B's label is a wrong subtitle that looks like work.
+            // A caller that names the composition it read is told to re-read instead.
+            if (!string.IsNullOrEmpty(compositionToken) &&
+                !string.IsNullOrEmpty(doc.CompositionToken) &&
+                !string.Equals(compositionToken, doc.CompositionToken, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"page {pageNumber} was composed by a different run of this task "
+                  + $"(token {compositionToken}, current {doc.CompositionToken}); "
+                  + "its labels no longer describe the picture that was read. Fetch the page again.");
+            }
+
             var page = doc.Pages.FirstOrDefault(p => p.PageNumber == pageNumber)
                 ?? throw new InvalidOperationException($"page not found: {pageNumber}");
 
@@ -334,6 +368,7 @@ public sealed class TaskService
             var byLabel = page.Slots.ToDictionary(s => s.Label, s => s, StringComparer.OrdinalIgnoreCase);
             var accepted = new List<string>();
             var rejected = new List<string>();
+            var suspects = new List<string>();
 
             foreach (var (rawLabel, text, uncertain) in rows)
             {
@@ -365,9 +400,24 @@ public sealed class TaskService
                     Uncertain = uncertain,
                 };
                 accepted.Add(label);
+
+                // The picture holds a fixed number of text lines. A reading with more lines
+                // than the picture has bands was not read from this picture -- the shape of a
+                // batch built against a page set that has since been replaced. Recorded rather
+                // than refused: a dense bilingual line can merge into one band, so the count
+                // is evidence for a human to check, not a verdict to act on.
+                if (slot.InkBands > 0)
+                {
+                    int lines = text!.Split('\n').Count(l => !string.IsNullOrWhiteSpace(l));
+                    if (lines > slot.InkBands)
+                        suspects.Add($"{label}: {lines} lines for a {slot.InkBands}-band picture");
+                }
             }
 
             // Aliased events share this page's bitmap: copy the text instead of re-reading it.
+            // This also re-copies text onto rows that were filled earlier, because an alias
+            // resolved before its source was read is a guess that later became wrong: a whole
+            // run of rows kept one film's dialogue after its own page had been transcribed.
             int aliasFilled = FillAliases(doc);
 
             // A page that produced nothing usable stays pending. Marking it Submitted made the
@@ -390,11 +440,21 @@ public sealed class TaskService
                 page.LeaseExpiresAt = null;
             }
 
-            return new SubmitOutcome(pageNumber, accepted.Count, rejected, aliasFilled, doc.Pages.Count(p => p.State == PageState.Pending));
+            return new SubmitOutcome(pageNumber, accepted.Count, rejected, aliasFilled,
+                doc.Pages.Count(p => p.State == PageState.Pending), doc.CompositionToken, suspects);
         });
     }
 
-    /// <summary>Copies text from an already-recognised event to events sharing its bitmap.</summary>
+    /// <summary>
+    /// Copies text from an already-recognised event to events sharing its bitmap.
+    ///
+    /// A row that already holds text is overwritten only when the source has been read and
+    /// disagrees. The old rule was "never touch an existing row", which is what let a stale
+    /// alias survive: two identical bitmaps are recognised once, and the copy happened
+    /// whenever the FIRST of them was submitted. If the source was submitted later, its own
+    /// text never reached the duplicate — the duplicate kept whatever had been written there
+    /// before, and no later pass could correct it. A human decision is still never touched.
+    /// </summary>
     private static int FillAliases(TaskDocument doc)
     {
         int filled = 0;
@@ -414,8 +474,13 @@ public sealed class TaskService
             int aliasRegion = key.Length > sep + 1 && int.TryParse(key[(sep + 1)..], out var ar) ? ar : 0;
 
             var aliasKey = OcrRecord.Key(aliasEventId, aliasRegion);
-            if (doc.Ocr.ContainsKey(aliasKey)) continue;
             if (!doc.Ocr.TryGetValue(OcrRecord.Key(sourceEventId, sourceRegion), out var source)) continue;
+
+            // A human decision is the one text this may not replace, even with the truth.
+            if (doc.Manual.ContainsKey(aliasKey)) continue;
+
+            bool same = doc.Ocr.TryGetValue(aliasKey, out var existing) &&
+                        string.Equals(existing.Text, source.Text, StringComparison.Ordinal);
 
             doc.Ocr[aliasKey] = new OcrRecord
             {
@@ -424,11 +489,13 @@ public sealed class TaskService
                 Text = source.Text,
                 PageNumber = source.PageNumber,
                 Label = source.Label,
-                EngineName = source.EngineName + "+alias",
+                EngineName = same ? existing!.EngineName : source.EngineName + "+alias",
                 ModelName = source.ModelName,
                 Uncertain = source.Uncertain,
+                CreatedAt = same ? existing!.CreatedAt : DateTimeOffset.UtcNow,
             };
-            filled++;
+
+            if (!same) filled++;
         }
         return filled;
     }
@@ -485,7 +552,9 @@ public sealed class TaskService
     /// </summary>
     public IReadOnlyList<ReviewItem> BuildReviewItemsFor(TaskDocument doc, EventRecord evt)
     {
-        var regions = doc.PageSlotsFor(evt.EventId);
+        // Regions, not page slots: an aliased event has no slot of its own (its picture is
+        // another event's), and reading only the slots reported a read row as missing.
+        var regions = doc.RegionsFor(evt.EventId);
 
         // A task written before region keying exists has exactly one row per event, and may
         // carry an ocr row under the plain event id; region 0 matches both.
@@ -534,6 +603,9 @@ public sealed class TaskService
                 item.DecidedAt = manual.DecidedAt;
                 item.State = ReviewState.Confirmed;
             }
+
+            item.CropPath = doc.RegionCropPath(evt.EventId, regionIndex);
+            item.AliasSourceEventId = doc.AliasSourceOf(evt.EventId)?.EventId;
 
             rows.Add(item);
         }
@@ -608,8 +680,9 @@ public sealed class TaskService
             int applied = 0;
             foreach (var eventId in eventIds)
             {
-                // Accepting an event accepts the proposal of every one of its regions.
-                foreach (var regionIndex in doc.PageSlotsFor(eventId).DefaultIfEmpty(0))
+                // Accepting an event accepts the proposal of every one of its regions,
+                // including blocks borrowed from an identical bitmap that have no slot.
+                foreach (var regionIndex in doc.RegionsFor(eventId).DefaultIfEmpty(0))
                 {
                     var key = OcrRecord.Key(eventId, regionIndex);
                     if (!doc.Suggestions.TryGetValue(key, out var found)) continue;
@@ -836,6 +909,21 @@ public sealed class TaskService
             .ToList();
     }
 
+    /// <summary>
+    /// Events with neither a page slot nor an alias.
+    ///
+    /// Such an event cannot be read at all: there is no picture to send to a reader, yet the
+    /// export still writes its row. Counting them is the difference between "nothing left to
+    /// do" and "these lines were never looked at", and a run that ends without saying which is
+    /// a run that quietly ships missing text.
+    ///
+    /// Aliased events are not orphans. Their bitmap is another event's, they are recognised
+    /// once and copied, so they have no slot by design — reporting them as unreachable rows
+    /// sends the reader looking for a hole that is not there.
+    /// </summary>
+    public IReadOnlyList<string> FindEventsWithoutRegions(string taskId)
+        => GetTask(taskId).EventsWithoutAnyRegion();
+
     /// <summary>Pages where not one slot has text: work that has not been started.</summary>
     public int CountUnreadPages(string taskId)
     {
@@ -943,7 +1031,14 @@ public sealed record PageCoverage(int PageNumber, int Slots, int Filled, double 
 
 public sealed record RebuildResult(string TaskId, int Pages, int Slots, string LayoutName, int EventsKept);
 
-public sealed record SubmitOutcome(int PageNumber, int Accepted, IReadOnlyList<string> Rejected, int AliasesFilled, int RemainingPages);
+public sealed record SubmitOutcome(
+    int PageNumber,
+    int Accepted,
+    IReadOnlyList<string> Rejected,
+    int AliasesFilled,
+    int RemainingPages,
+    string CompositionToken,
+    IReadOnlyList<string> SuspectRows);
 
 public sealed record ExportOutcome(string Path, int Cues, int Skipped, int Unconfirmed, int Issues);
 

@@ -44,7 +44,7 @@ section "cleanup"
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/kill_servers.ps1 > /dev/null 2>&1
 record "stray servers stopped" 0
 rm -rf .e2e-data .e2e-damaged .e2e-args .e2e-recover .e2e-reimport .e2e-rebuildfail \
-       .e2e-empty .e2e-proto .e2e-utf8 .e2e-race .e2e-direct .e2e-scale 2>/dev/null
+       .e2e-empty .e2e-proto .e2e-utf8 .e2e-race .e2e-direct .e2e-scale .e2e-isolation 2>/dev/null
 
 section "build"
 dotnet build SupOCR.slnx -v q --nologo > /tmp/supocr-build.log 2>&1
@@ -121,6 +121,13 @@ record "failed rebuild keeps data" $?
 rm -rf .e2e-empty
 python -u tools/probe_empty_reply.py > /tmp/supocr-empty.log 2>&1
 record "blank reply is rejected" $?
+
+# The guard that matters when several films are read at once: a batch built against one page
+# set must not be storable against another, and a reading that does not fit its crop must be
+# named. Both are silent failures otherwise.
+rm -rf .e2e-isolation
+python -u tools/probe_run_isolation.py > /tmp/supocr-isolation.log 2>&1
+record "stale batch is refused" $?
 
 section "protocol"
 rm -rf .e2e-proto

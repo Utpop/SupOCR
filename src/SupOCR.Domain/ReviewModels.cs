@@ -54,6 +54,19 @@ public sealed class ReviewItem
 
     public TextOrigin FinalOrigin { get; set; } = TextOrigin.None;
     public ReviewState State { get; set; } = ReviewState.Pending;
+    /// <summary>
+    /// Relative path of this row's own crop, so the picture a reviewer checks is the block the
+    /// text came from. One crop per event showed only the top block, which made the second
+    /// block impossible to verify and easy to accept on faith.
+    /// </summary>
+    public string? CropPath { get; set; }
+
+    /// <summary>
+    /// Set when this row's text was copied from an identical bitmap belonging to another event,
+    /// so the review pane can say where the picture actually is.
+    /// </summary>
+    public string? AliasSourceEventId { get; set; }
+
     public string? ChangeReason { get; set; }
     public string? UncertainCharacters { get; set; }
     public string? EvidenceType { get; set; }

@@ -59,3 +59,40 @@ exported cue: "1\n00:02:38,617 --> 00:02:44,289\n区域0的文字\n区域1的文
 
 `MultiRegionEventTests` pins each layer, including that the preview and the export agree —
 they did not, because the preview built its own cue list and emitted one cue per region.
+
+## What was still wrong after that
+
+Three gaps survived the region keying, and each one loses text silently.
+
+| Gap | Symptom |
+|---|---|
+| one crop per event | a two-block subtitle could only be checked against its top block; the block carrying the dialogue had no picture to proofread against |
+| alias fill skipped existing rows | an aliased event kept the text written before its source was read, and no later pass could correct it |
+| review rows came from page slots only | an aliased event has no slot of its own, so a read row was reported as missing |
+
+A fourth followed from the second: the alias fill is the only place where a *wrong* line could
+survive a complete run. Its old rule was "never touch a row that already has text", which is
+safe against double-writing and unsafe against the truth arriving late. The fill now rewrites a
+row when the source disagrees and never touches a human decision.
+
+### Crops are per region
+
+`TaskDocument.RegionCropPath` names `regions/<eventId>.png` for region 0 and
+`regions/<eventId>^N.png` above it, and `rows.tsv` carries the path in its own column. Region 0
+keeps the old file name so older tasks and the review pane still resolve.
+
+### An alias is not an orphan
+
+`TaskDocument.EventsWithoutAnyRegion` counts events with neither a page slot nor an alias.
+Those have no picture anywhere: nothing can read them, and the export still writes their row.
+Aliased events are excluded on purpose — they have no slot by design, and reporting them sent a
+reviewer looking for 43 holes that were not there.
+
+## Verified
+
+`RegionCoverageTests` pins the four behaviours: an alias is corrected once its source is read, a
+human decision survives that correction, an aliased event is not reported as unreadable, and a
+region above zero gets its own crop file.
+
+Measured on the real tasks: 43 aliases in Lenny, 12 in The Killers, 9 in 鳗鱼, every one of them
+identical to the set of events without a page slot — and none of them an orphan.

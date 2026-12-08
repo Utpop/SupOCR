@@ -36,3 +36,10 @@ the OS has already released cannot wedge the tool.
 runs 20 interleaved updates from two threads, and asserts that all 20 rows survive. Two more
 tests cover the two ways a lock can be worse than no lock: a leftover temp file, and a lock
 that is not released when the mutation throws.
+
+## What the lock does not cover
+
+A lock makes two writers to one task safe. It says nothing about two writers to two tasks whose
+page sets look identical, which is how one film's dialogue reached another film's subtitle when
+three were read at once. That is a different problem with a different fix: a composition token
+plus an ink-band check. See `docs/RUN_ISOLATION.md`.

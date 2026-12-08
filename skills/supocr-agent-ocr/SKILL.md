@@ -62,13 +62,33 @@ python "$S/supocr_pipeline.py" verify --task-id ID --out out.srt
 
 `submit` takes `[{"page": 1, "rows": [{"label": "#001", "text": "..."}]}]`. An unknown label is rejected and reported, not guessed.
 
+Carry `compositionToken` from `next` into each payload entry:
+
+```json
+[{"page": 1, "compositionToken": "…", "rows": [{"label": "#001", "text": "…"}]}]
+```
+
+The token names the page set the labels came from. Two runs over one film share a task id, and
+the second replaces every page and label; a submission built against the first then lands on
+the second's pictures. With the token that submission is refused and the page has to be
+fetched again, which is the only cheap moment to notice. Omitting it still works for old tasks.
+
+`submit` also answers with `suspectRows`: rows whose text carries more lines than their own
+crop has ink bands. A one-band crop cannot hold two lines, so such a row was not read from the
+picture it was filed under. The text is stored and the row is named — check it against the crop
+before calling the run done.
+
 ### Proofreading
 
-Read `rows.tsv` — `index, eventId, regionIndex, ocrText` — and check every row. Then verify any doubtful row against its own crop before changing it:
+Read `rows.tsv` — `index, eventId, regionIndex, cropPath, ocrText` — and check every row. Then verify any doubtful row against its own crop before changing it:
 
 ```
-<data>/tasks/<id>/regions/<eventId>.png
+<data>/tasks/<id>/regions/<eventId>.png        region 0
+<data>/tasks/<id>/regions/<eventId>^1.png      region 1, and so on
 ```
+
+Use the `cropPath` column rather than building the name: an event that holds two blocks has one
+crop per block, and the first block's picture says nothing about the second's.
 
 The rule that matters: **fix only what the source image contradicts.** A reading that looks wrong to you but matches the crop is the film's own text — an idiom written unusually, a regional spelling, a character stuttering. Correcting those is not proofreading, it is rewriting someone else's subtitle.
 
@@ -94,3 +114,5 @@ Send corrections through `fix`, which records them as human decisions and keeps 
 - **The desktop app watches the task file.** If it is open on the same store it reloads automatically; that is expected, not a conflict.
 - **A host can hide the skill even when it is installed.** `disable-model-invocation: true` makes a skill user-only: the host keeps it out of the catalog and the `skill` tool answers `not available for model invocation`. Keep that line out of this file. After editing an installed copy, the host's skill cache only refreshes when the file changes through the host's own write path; a copy made by a script leaves the old policy in place until the host re-reads it.
 - **Timestamps are the parser's.** No model output may alter start or end times; the exporter clips overlaps and floors every cue at 1 ms.
+- **An event with no page slot is not always a hole.** Two events can share one bitmap; the second is an alias and is read once, then copied. `status` reports only genuine orphans under `eventsWithoutRegions`, and `verify` fails while any remain — those have no picture at all and would export as text nobody read.
+- **One cue can hold two blocks.** A lyric line at the top and a dialogue line at the bottom are one composition, split into two regions and joined back into one cue. It is not a parser merge bug: the canvas shows both. Check with `--at <pts>` on the CLI, which dumps the composed frame beside every split region.

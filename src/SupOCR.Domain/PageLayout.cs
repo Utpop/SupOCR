@@ -21,6 +21,15 @@ public sealed class PlacedSlot
 
     /// <summary>Scale actually applied to the source region.</summary>
     public required double Scale { get; init; }
+
+    /// <summary>
+    /// Lines of text this slot's picture actually holds, measured from its ink.
+    ///
+    /// Recorded at composition time because it is the only independent evidence that a
+    /// transcription belongs to the picture it claims: a one-band slot cannot hold two lines,
+    /// so a two-line reading for it came from somewhere else.
+    /// </summary>
+    public int InkBands { get; init; }
 }
 
 /// <summary>A composed page of stacked schedule-ready subtitle regions.</summary>

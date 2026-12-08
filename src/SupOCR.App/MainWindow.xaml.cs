@@ -683,7 +683,7 @@ public sealed partial class MainWindow : Window
         PrevButton.IsEnabled = ItemList.SelectedIndex > 0;
         NextButton.IsEnabled = ItemList.SelectedIndex < _rows.Count - 1;
 
-        ShowImage(item.EventId);
+        ShowImage(item);
     }
 
     private void MoveSelection(int delta)
@@ -702,19 +702,32 @@ public sealed partial class MainWindow : Window
         if (ItemList.SelectedIndex < _rows.Count - 1) ItemList.SelectedIndex++;
     }
 
-    private void ShowImage(string eventId)
+    /// <summary>
+    /// Shows the picture behind one review row.
+    ///
+    /// The row, not the event: an event can hold two visual blocks, and showing the event's
+    /// single crop put the top block's picture beside the bottom block's text. A reviewer then
+    /// confirms a reading against a picture that never contained it — the one check that is
+    /// supposed to catch a wrong row, pointed at the wrong row.
+    /// </summary>
+    private void ShowImage(ReviewItem item)
     {
         if (_task is null) { ClearImage(); return; }
 
-        var record = _task.Events.FirstOrDefault(ev => ev.EventId == eventId);
-        if (record?.CropPath is null)
+        var record = _task.Events.FirstOrDefault(ev => ev.EventId == item.EventId);
+
+        // The row's own region crop wins. Falling back to the event crop keeps tasks written
+        // before per-region crops working, and says so, because the picture is then only the
+        // first block.
+        var rel = item.CropPath ?? record?.CropPath;
+        if (rel is null)
         {
             ClearImage();
             ImageInfoText.Text = "无图片";
             return;
         }
 
-        var full = Path.Combine(_task.WorkDirectory, record.CropPath.Replace('/', Path.DirectorySeparatorChar));
+        var full = Path.Combine(_task.WorkDirectory, rel.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(full))
         {
             ClearImage();
@@ -723,9 +736,37 @@ public sealed partial class MainWindow : Window
         }
 
         PreviewImage.Source = new BitmapImage(new Uri(full));
-        ImageInfoText.Text = record.CropWidth + "x" + record.CropHeight + " 原始字幕图";
 
-        FitPreview(record.CropWidth, record.CropHeight);
+        var size = CropSize(full) ?? (record?.CropWidth ?? 0, record?.CropHeight ?? 0);
+        var suffix = item.CropPath is null ? " 原始字幕图（仅首块）" : " 原始字幕图";
+        ImageInfoText.Text = size.Item1 + "x" + size.Item2 + suffix;
+
+        FitPreview(size.Item1, size.Item2);
+    }
+
+    /// <summary>
+    /// Pixel size of a crop file, read from its PNG header.
+    ///
+    /// A second block has no width and height on the event record — that pair describes the
+    /// first block — so measuring the file is the only way to size the preview correctly.
+    /// </summary>
+    private static (int Width, int Height)? CropSize(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            Span<byte> header = stackalloc byte[24];
+            if (stream.Read(header) < 24) return null;
+
+            // PNG: 8-byte signature, then IHDR with width and height as big-endian int32.
+            int width = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[16..]);
+            int height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header[20..]);
+            return width > 0 && height > 0 ? (width, height) : null;
+        }
+        catch (IOException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

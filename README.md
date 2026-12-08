@@ -112,6 +112,11 @@ and a dialogue line as two objects. They are extracted separately, recognised se
 reviewed separately, then joined back into one cue on export — see
 `docs/MULTI_REGION_EVENTS.md` for the five layers that had to learn about regions.
 
+**A composition token per page set.** Reading several films at once produces page sets that are
+indistinguishable field by field: same canvas, same labels, same slot geometry. The token says
+which composition a reading belongs to, and the ink-band count says whether a reading fits its
+picture at all — see `docs/RUN_ISOLATION.md`.
+
 **Fade merging by similarity.** A fade-in emits one display set per step whose palette
 changes with each step. Exact hashes fail because anti-aliased edges drift; the signature
 compares 6 px block grids by Jaccard overlap at 0.82, then absorbs sub-0.3 s transients.

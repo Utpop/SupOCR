@@ -75,7 +75,7 @@ public sealed class OcrRunner
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var chunk = new List<PageRecord>();
+            var chunk = new List<PageHandout>();
 
             // Pages already counted against the budget are excluded from leasing; pages merely
             // in flight are not, because a page released at the budget boundary has to be
@@ -84,15 +84,19 @@ public sealed class OcrRunner
             {
                 var handout = _service.LeaseNextPage(taskId, "direct-api", TimeSpan.FromMinutes(10), attempted);
                 if (handout is null) break;
-                chunk.Add(handout.Page);
+                chunk.Add(handout);
             }
 
             if (chunk.Count == 0) break;
 
-            var results = await Task.WhenAll(chunk.Select(page => ReadOneAsync(taskId, page, cancellationToken)));
+            var results = await Task.WhenAll(chunk.Select(h => ReadOneAsync(taskId, h.Page, cancellationToken)));
 
             bool stop = false;
             bool cancelled = false;
+
+            // The token of the composition this chunk was leased from travels with every
+            // submit, so a page set replaced mid-run is refused instead of mislabelled.
+            string compositionToken = chunk[0].CompositionToken;
 
             foreach (var (page, result, error) in results)
             {
@@ -121,7 +125,7 @@ public sealed class OcrRunner
 
                 var rows = result!.Lines.Select(l => (l.Label, l.Text, l.Uncertain)).ToList();
                 var outcome = _service.SubmitPageOcr(taskId, page.PageNumber, rows,
-                    result.EngineName, result.ModelName);
+                    result.EngineName, result.ModelName, compositionToken);
 
                 attempted.Add(page.PageNumber);
                 filled += outcome.Accepted;

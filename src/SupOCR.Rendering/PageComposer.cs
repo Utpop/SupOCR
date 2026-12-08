@@ -264,6 +264,9 @@ public static class PageComposer
                 PageRect = new Rect(0, y, o.CanvasWidth, sh),
                 TextRect = new Rect(textX, textY, sw, sh),
                 Scale = scale,
+                // Counted from the source crop, before scaling: resampling can bridge the gap
+                // between two lines and turn a two-line block into one band.
+                InkBands = crop.Image.CountInkBands(),
             });
 
             y += sh + o.PaddingTop + o.PaddingBottom + o.SeparatorThickness;
@@ -308,6 +311,7 @@ public static class PageComposer
                 PageRect = new Rect(0, textY, o.CanvasWidth, h),
                 TextRect = new Rect(textX, textY, w, h),
                 Scale = scale,
+                InkBands = crop.Image.CountInkBands(),
             },
         };
 

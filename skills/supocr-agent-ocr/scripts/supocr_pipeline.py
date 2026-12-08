@@ -136,9 +136,14 @@ def cmd_next(a):
             path = os.path.join(a.out, "p%03d.png" % meta["pageNumber"])
             with open(path, "wb") as f:
                 f.write(base64.b64decode(image["data"]))
+            # The token identifies the composition these labels came from. Passing it back on
+            # submit is what stops a reading taken from one page set being stored against
+            # another: three runs over three films share nothing but a page numbering scheme,
+            # and page 28 of one is not page 28 of the next.
             pages.append({"page": meta["pageNumber"], "path": path,
                           "width": meta["width"], "height": meta["height"],
-                          "labels": meta["labels"]})
+                          "labels": meta["labels"],
+                          "compositionToken": meta.get("compositionToken", "")})
     finally:
         s.close()
     emit(pages)
@@ -150,10 +155,11 @@ def cmd_submit(a):
     out = []
     try:
         for item in payload:
-            out.append({"page": item["page"],
-                        "result": s.tool("supocr_submit_ocr",
-                                         {"taskId": a.task_id, "pageNumber": item["page"],
-                                          "results": item["rows"]})})
+            args = {"taskId": a.task_id, "pageNumber": item["page"], "results": item["rows"]}
+            token = item.get("compositionToken")
+            if token:
+                args["compositionToken"] = token
+            out.append({"page": item["page"], "result": s.tool("supocr_submit_ocr", args)})
     finally:
         s.close()
     emit(out)
@@ -187,9 +193,15 @@ def cmd_rows(a):
 
     if a.out:
         # Tab separated so a shell tool can read it back without a JSON parser.
+        # Columns: index, eventId, regionIndex, cropPath, ocrText.
+        #
+        # The crop path is per region, so the second block of a two-block subtitle can be
+        # checked against its own picture. With one crop per event the reviewer was shown the
+        # top block and had to accept the dialogue on faith.
         with open(a.out, "w", encoding="utf-8") as f:
             for i, r in enumerate(rows):
-                f.write("%d\t%s\t%d\t%s\n" % (i, r["eventId"], r["regionIndex"], r["ocrText"]))
+                f.write("%d\t%s\t%d\t%s\t%s\n" % (
+                    i, r["eventId"], r["regionIndex"], r.get("cropPath") or "", r["ocrText"]))
     emit({"rows": len(rows), "out": a.out or None})
 
 
@@ -237,6 +249,12 @@ def cmd_verify(a):
             fails.append("low coverage pages: %s" % st["lowCoveragePages"])
         if st.get("pagesMissingImages"):
             fails.append("pages without images: %s" % st["pagesMissingImages"])
+
+        # An event with neither a page slot nor an alias has no picture at all, so nothing can
+        # ever read it -- yet the export still writes its row. Ending a run without naming
+        # those events is how a subtitle ships with lines nobody looked at.
+        if st.get("eventsWithoutRegions"):
+            fails.append("events with no picture to read: %s" % st["eventsWithoutRegions"][:5])
 
         seen, blank, no_time, offset, total = 0, [], [], 0, 0
         while True:

@@ -45,6 +45,60 @@ public sealed class RgbaImage
         return maxX < 0 ? default : Rect.FromBounds(minX, minY, maxX + 1, maxY + 1);
     }
 
+    /// <summary>
+    /// Number of separate horizontal ink bands: the lines of text the picture actually holds.
+    ///
+    /// This is the cheapest independent check that a transcription belongs to its picture. A
+    /// crop with one band cannot contain two lines, so a row that arrives with two lines for a
+    /// one-band slot was not read from that picture -- which is exactly what happens when two
+    /// runs share a task and one run's text lands on the other run's page. It is a report, not
+    /// a verdict: a dense bilingual line can merge into a single band and raise a false alarm,
+    /// so the count is recorded and the reader decides.
+    /// </summary>
+    public int CountInkBands(int minimumBandHeight = 6)
+    {
+        var ink = new bool[Height];
+        for (int y = 0; y < Height; y++)
+        {
+            int row = y * Width * 4;
+            for (int x = 0; x < Width; x++)
+            {
+                if (Pixels[row + x * 4 + 3] > 8) { ink[y] = true; break; }
+            }
+        }
+
+        int bands = 0, run = 0, gap = 0;
+        var heights = new List<int>();
+
+        foreach (bool hasInk in ink)
+        {
+            if (hasInk)
+            {
+                run++;
+                gap = 0;
+                continue;
+            }
+
+            if (run == 0) continue;
+
+            // A one-pixel gap inside a glyph is not a line break; two is the widest gap that
+            // still sits inside a character.
+            gap++;
+            if (gap <= 2) { run++; continue; }
+
+            heights.Add(run - gap);
+            run = 0;
+            gap = 0;
+        }
+
+        if (run > 0) heights.Add(run - gap);
+
+        foreach (int h in heights)
+            if (h >= minimumBandHeight) bands++;
+
+        return bands;
+    }
+
     public RgbaImage Crop(Rect r)
     {
         r = r.Intersect(new Rect(0, 0, Width, Height));

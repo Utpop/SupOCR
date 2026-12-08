@@ -37,6 +37,7 @@ Each of these exists because it caught a real defect.
 | `probe_reimport.py` | what happens when a file is opened twice | 40 rows and a decision silently discarded |
 | `probe_empty_reply.py` | what a reader returns when it can read nothing | page marked done while every row was empty |
 | `probe_multi_region.py` | what happens to an event holding two text blocks | the second block overwrote the first |
+| `probe_run_isolation.py` | can a batch built for one page set be stored against another | three concurrent runs mixed one film's dialogue into another's |
 | `probe_damaged.py` | does one corrupt `task.json` hide the others | the whole task list failed |
 | `probe_args.py` | what a wrong argument type does | `"1"` accepted as `1`, silently using a default |
 | `probe_recovery.py` | a missing page image, an expired lease | an error that named no repair |

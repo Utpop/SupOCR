@@ -7,13 +7,16 @@ using SupOCR.Rendering;
 
 if (args.Length == 0)
 {
-    Console.Error.WriteLine("usage: supocr <file.sup> [--pages <dir>] [--region-images <dir>] [--max <n>] [--mode agent|document|compact] [--diag <n>] [--mismatch] [--list] [--list-short]");
+    Console.Error.WriteLine("usage: supocr <file.sup> [--pages <dir>] [--region-images <dir>] [--max <n>] [--mode agent|document|compact] [--diag <n>] [--mismatch] [--list] [--list-short] [--at <pts>] [--at-out <dir>] [--region-crops <dir>]");
     return 2;
 }
 
 string path = args[0];
 string? pageDir = null;
 string? regionDir = null;
+string? atPts = null;
+string? atDir = null;
+string? regionCropsDir = null;
 int maxEvents = int.MaxValue;
 int diagCount = 0;
 string pageMode = "agent";
@@ -29,6 +32,9 @@ for (int i = 1; i < args.Length; i++)
         case "--diag": diagCount = int.Parse(args[++i], CultureInfo.InvariantCulture); break;
         case "--mode": pageMode = args[++i]; break;
         case "--list": list = true; break;
+        case "--at": atPts = args[++i]; break;
+        case "--at-out": atDir = args[++i]; break;
+        case "--region-crops": regionCropsDir = args[++i]; break;
     }
 }
 
@@ -197,6 +203,47 @@ if (args.Contains("--mismatch"))
     foreach (var s in samples) Console.WriteLine("  " + s);
 }
 
+if (atPts != null)
+{
+    // Dumps one instant: the composited canvas and every region the extractor split out of it.
+    //
+    // This answers the question a stored crop cannot. A task writes one crop per event, so a
+    // two-block event shows only its first block and the second looks like text that came
+    // from nowhere. Seeing the canvas beside the split regions says whether the two blocks
+    // really were on screen together, which is the difference between a wrong cue and a cue
+    // the film itself displays.
+    var wanted = long.Parse(atPts, CultureInfo.InvariantCulture);
+    var dir = atDir ?? "tools/at";
+    Directory.CreateDirectory(dir);
+
+    int shown = 0;
+    foreach (var set in doc.DisplaySets.Where(s => !s.IsEmpty && Math.Abs(s.Pts - wanted) < 20_000))
+    {
+        var full = SubtitleCompositor.Render(set, out _);
+        var crops = RegionExtractor.Extract(set, out _);
+
+        Console.WriteLine();
+        Console.WriteLine($"pts={set.Pts} objects={set.Composition.Objects.Count} regions={crops.Count} ink={full.GetContentBounds()}");
+        foreach (var co in set.Composition.Objects)
+        {
+            var dims = set.Objects.TryGetValue(co.ObjectId, out var od) ? $"{od.Width}x{od.Height}" : "(missing)";
+            set.Windows.TryGetValue(co.WindowId, out var win);
+            Console.WriteLine($"   obj {co.ObjectId} {dims} window={co.WindowId} {win} cropped={co.Cropped}");
+        }
+
+        PngWriter.Write(Path.Combine(dir, $"pts{set.Pts}_canvas.png"), full);
+        for (int i = 0; i < crops.Count; i++)
+        {
+            Console.WriteLine($"   region {i} bounds={crops[i].Region.Bounds} image={crops[i].Image.Width}x{crops[i].Image.Height}");
+            PngWriter.Write(Path.Combine(dir, $"pts{set.Pts}_r{i}.png"), crops[i].Image);
+        }
+
+        shown++;
+    }
+
+    Console.WriteLine(shown == 0 ? $"no display set near {wanted}" : $"dumped {shown} sets to {dir}");
+}
+
 if (diagCount > 0)
 {
     // Compares what the PCS says about each object against the box the extractor produced.
@@ -316,6 +363,28 @@ if (list)
     Console.WriteLine("order  start      end        dur   regions  bounds");
     foreach (var m in merged.Take(20))
         Console.WriteLine($"{m.Primary.SourceOrder,5}  {m.Primary.Start.TotalSeconds,8:F3} {m.Primary.End.TotalSeconds,8:F3} {m.Primary.Duration.TotalSeconds,5:F2}  {m.Sources.Count,7}  {m.Primary.Bounds}");
+}
+
+if (regionCropsDir != null)
+{
+    // Writes crops under the names a task uses: <eventId>.png for region 0, <eventId>^N.png
+    // above it. This is what backfills the second block of a two-block event in a task
+    // composed before per-region crops existed, where the dialogue line had no picture and
+    // could only be proofread against the top block.
+    Directory.CreateDirectory(regionCropsDir);
+    int writtenCrops = 0;
+
+    foreach (var crop in cropsInOrder)
+    {
+        var name = crop.Region.RegionIndex <= 0
+            ? crop.Region.EventId + ".png"
+            : crop.Region.EventId + "^" + crop.Region.RegionIndex + ".png";
+
+        PngWriter.Write(Path.Combine(regionCropsDir, name), crop.Image);
+        writtenCrops++;
+    }
+
+    Console.WriteLine($"region crops: {writtenCrops} into {regionCropsDir}");
 }
 
 if (regionDir != null)

@@ -105,6 +105,9 @@ public sealed class SupServer
                         },
                         ["engineName"] = Prop("string", "Default dsh-agent"),
                         ["modelName"] = Prop("string", "Model label"),
+                        ["compositionToken"] = Prop("string",
+                            "compositionToken from supocr_get_page; a mismatch is refused, "
+                          + "because the labels then describe a page that no longer exists"),
                     },
                     ["required"] = new JsonArray("taskId", "pageNumber", "results"),
                 }),
@@ -417,6 +420,10 @@ public sealed class SupServer
             ["width"] = page.Width,
             ["height"] = page.Height,
             ["labels"] = labelMap,
+            // Echoed back by supocr_submit_ocr. Without it a page number is the only thing
+            // tying a reading to a picture, and a page set replaced by a second run over the
+            // same film makes that number point at different text with no way to tell.
+            ["compositionToken"] = task.CompositionToken,
             ["format"] = "<label>|<text>, one line per slot; use \\n inside a subtitle",
         };
 
@@ -453,7 +460,8 @@ public sealed class SupServer
             rows.Add((label, text, uncertain));
         }
 
-        var outcome = _service.SubmitPageOcr(taskId, pageNumber, rows, engine, model);
+        var outcome = _service.SubmitPageOcr(taskId, pageNumber, rows, engine, model,
+            ArgString(args, "compositionToken"));
 
         return Text(new JsonObject
         {
@@ -463,6 +471,11 @@ public sealed class SupServer
             ["rejectedLabels"] = new JsonArray(outcome.Rejected.Select(r => (JsonNode)r!).ToArray()),
             ["aliasFilled"] = outcome.AliasesFilled,
             ["remainingPages"] = outcome.RemainingPages,
+            ["compositionToken"] = outcome.CompositionToken,
+            // Rows whose text carries more lines than their picture holds. Not rejected: the
+            // reading is stored, and this is what tells the caller to look again before the
+            // run is declared done.
+            ["suspectRows"] = new JsonArray(outcome.SuspectRows.Select(s => (JsonNode)s!).ToArray()),
         });
     }
 
@@ -498,6 +511,8 @@ public sealed class SupServer
             ["changeReason"] = i.ChangeReason,
             ["uncertain"] = i.UncertainCharacters,
             ["evidenceType"] = i.EvidenceType,
+            ["cropPath"] = i.CropPath,
+            ["aliasSourceEventId"] = i.AliasSourceEventId,
         }).ToList();
 
         var summary = ReviewSummariser.Summarise(items);
@@ -586,6 +601,8 @@ public sealed class SupServer
             ["pending"] = summary.Pending,
             ["missingText"] = summary.MissingText,
             ["completion"] = Math.Round(summary.CompletionRatio, 4),
+            ["eventsWithoutRegions"] = new JsonArray(_service.FindEventsWithoutRegions(taskId)
+                .Select(e => (JsonNode)JsonValue.Create(e)!).ToArray()),
             ["pagesMissingImages"] = new JsonArray(_service.FindPagesWithoutImages(taskId)
                 .Select(n => (JsonNode)JsonValue.Create(n)).ToArray()),
             ["lowCoveragePages"] = new JsonArray(_service.FindLowCoveragePages(taskId)
